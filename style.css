@@ -3839,3 +3839,132 @@ body.tuki-open {
     .agenda-toolbar select { width: 100%; min-width: 0; }
     .agenda-card-topline { align-items: flex-start; flex-direction: column; }
 }
+
+/* ========================================================
+   AVISO FLOTANTE DE ACTUALIZACIÓN PWA
+   ======================================================== */
+.pwa-update-banner {
+    position: fixed;
+    bottom: calc(78px + env(safe-area-inset-bottom));
+    left: 50%;
+    transform: translateX(-50%);
+    width: calc(100% - 24px);
+    max-width: 480px;
+    z-index: 998;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 14px;
+    border-radius: 14px;
+    background: rgba(6, 25, 12, 0.94);
+    border: 1px solid var(--border-lime);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.6), 0 0 14px rgba(126, 229, 41, 0.15);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    color: var(--text-white);
+}
+
+.pwa-update-banner.hidden {
+    display: none !important;
+}
+
+.pwa-update-content {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    flex: 1;
+}
+
+.pwa-update-icon {
+    font-size: 18px;
+    line-height: 1;
+    flex-shrink: 0;
+}
+
+.pwa-update-text {
+    font-size: 13px;
+    font-weight: 600;
+    color: #f4ffe9;
+    line-height: 1.3;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.pwa-update-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+}
+
+.pwa-update-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 32px;
+    padding: 6px 14px;
+    border: none;
+    border-radius: 999px;
+    background: var(--color-lime);
+    color: #061c0b;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+    box-shadow: 0 2px 8px rgba(126, 229, 41, 0.25);
+    transition: background 0.2s, opacity 0.2s;
+}
+
+.pwa-update-btn:hover {
+    background: #90f538;
+}
+
+.pwa-update-btn:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+}
+
+.pwa-dismiss-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    border-radius: 50%;
+    background: rgba(255, 255, 255, 0.08);
+    color: var(--text-muted);
+    font-size: 13px;
+    line-height: 1;
+    cursor: pointer;
+    transition: background 0.2s, color 0.2s;
+}
+
+.pwa-dismiss-btn:hover {
+    background: rgba(255, 255, 255, 0.16);
+    color: var(--text-white);
+}
+
+@media (max-width: 480px) {
+    .pwa-update-banner {
+        bottom: calc(76px + env(safe-area-inset-bottom));
+        width: calc(100% - 16px);
+        padding: 8px 10px;
+        gap: 8px;
+    }
+    .pwa-update-text {
+        font-size: 12px;
+    }
+    .pwa-update-btn {
+        min-height: 30px;
+        padding: 5px 10px;
+        font-size: 11.5px;
+    }
+    .pwa-dismiss-btn {
+        width: 26px;
+        height: 26px;
+        font-size: 12px;
+    }
+}

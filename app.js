@@ -198,7 +198,7 @@ let _activarAudioConInteraccion = null; // Referencia al listener de interacció
 
 function cargarPlanificador() {
     if (planificadorLoadPromise) return planificadorLoadPromise;
-    planificadorLoadPromise = import("./planificador-inteligente.js").catch(error => {
+    planificadorLoadPromise = import("./planificador-inteligente.js?v=32").catch(error => {
         planificadorLoadPromise = null;
         console.error("No se pudo cargar el planificador.", error);
         mostrarToast(uiText("tukiError", "No se pudo cargar el planificador. Revisá tu conexión e intentá de nuevo."));

@@ -27,7 +27,7 @@
     <noscript><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=Outfit:ital,wght@0,600;0,700;0,800;0,900;1,700;1,800&display=swap" rel="stylesheet"></noscript>
 
     <!-- Estilos -->
-    <link rel="stylesheet" href="style.css?v=35">
+    <link rel="stylesheet" href="style.css?v=36">
 </head>
 <body>
 
@@ -732,6 +732,17 @@
     </footer>
 </aside>
 
+<div id="pwa-update-banner" class="pwa-update-banner hidden" role="alert" aria-live="assertive">
+    <div class="pwa-update-content">
+        <span class="pwa-update-icon" aria-hidden="true">✨</span>
+        <span id="pwa-update-text" class="pwa-update-text">Hay una nueva versión disponible</span>
+    </div>
+    <div class="pwa-update-actions">
+        <button id="pwa-update-btn" class="pwa-update-btn" type="button">Actualizar</button>
+        <button id="pwa-dismiss-btn" class="pwa-dismiss-btn" type="button" aria-label="Cerrar aviso de actualización">✕</button>
+    </div>
+</div>
+
 <nav class="bottom-nav" aria-label="Navegación principal" data-i18n-aria-label="navigation">
     <div class="bottom-nav-inner">
         <!-- 1. Inicio -->
@@ -776,38 +787,157 @@
 <script src="data.js"></script>
 <script src="agenda-eventos.js"></script>
 <script src="app.js"></script>
-<script src="tuki-asistente.js?v=31"></script>
+<script src="tuki-asistente.js?v=32"></script>
 
 <script>
   // Service Worker (PWA)
   if ("serviceWorker" in navigator) {
     window.addEventListener("load", () => {
+      let currentRegistration = null;
+      let workerEsperando = null;
+      let actualizacionSolicitadaPorEstaPestana = false;
+      let recargando = false;
+      let yaTeniaControladorAlIniciar = Boolean(navigator.serviceWorker.controller);
+
+      const updateBanner = document.getElementById("pwa-update-banner");
+      const updateText = document.getElementById("pwa-update-text");
+      const updateBtn = document.getElementById("pwa-update-btn");
+      const dismissBtn = document.getElementById("pwa-dismiss-btn");
+
+      function obtenerWorkerEsperando() {
+        if (!currentRegistration || !currentRegistration.waiting) {
+          return null;
+        }
+        const candidato = currentRegistration.waiting;
+        if (candidato && candidato.state === "installed") {
+          return candidato;
+        }
+        return null;
+      }
+
+      function mostrarAvisoActualizacion(worker) {
+        if (!worker || worker.state !== "installed") return;
+        workerEsperando = worker;
+
+        worker.addEventListener("statechange", () => {
+          if (worker.state === "redundant") {
+            if (workerEsperando === worker) {
+              workerEsperando = null;
+            }
+            if (updateBanner && updateBtn && updateBtn.textContent !== "Recargar") {
+              updateBanner.classList.add("hidden");
+            }
+          }
+        });
+
+        if (!updateBanner || !updateBtn) return;
+        if (updateText) {
+          updateText.textContent = "Hay una nueva versión disponible";
+        }
+        updateBtn.textContent = "Actualizar";
+        updateBtn.disabled = false;
+        updateBanner.classList.remove("hidden");
+      }
+
+      function mostrarAvisoPestanaSecundaria() {
+        if (!updateBanner || !updateBtn) return;
+        if (updateText) {
+          updateText.textContent = "Hay una nueva versión activa. Podés recargar cuando quieras.";
+        }
+        updateBtn.textContent = "Recargar";
+        updateBtn.disabled = false;
+        updateBanner.classList.remove("hidden");
+      }
+
+      if (dismissBtn) {
+        dismissBtn.addEventListener("click", () => {
+          if (updateBanner) {
+            updateBanner.classList.add("hidden");
+          }
+        });
+      }
+
+      if (updateBtn) {
+        updateBtn.addEventListener("click", () => {
+          if (updateBtn.disabled) return;
+
+          if (updateBtn.textContent === "Recargar") {
+            if (!recargando) {
+              recargando = true;
+              window.location.reload();
+            }
+            return;
+          }
+
+          const targetWorker = obtenerWorkerEsperando();
+          if (!targetWorker || !currentRegistration || targetWorker !== currentRegistration.waiting || targetWorker.state !== "installed") {
+            workerEsperando = null;
+            if (updateText) {
+              updateText.textContent = "La actualización ya no está disponible.";
+            }
+            updateBtn.disabled = true;
+            updateBtn.textContent = "Actualizar";
+            return;
+          }
+
+          try {
+            actualizacionSolicitadaPorEstaPestana = true;
+            updateBtn.disabled = true;
+            updateBtn.textContent = "Actualizando...";
+            targetWorker.postMessage({ action: "skipWaiting" });
+          } catch (error) {
+            console.error("Error al solicitar activación del Service Worker:", error);
+            actualizacionSolicitadaPorEstaPestana = false;
+            updateBtn.disabled = false;
+            updateBtn.textContent = "Actualizar";
+            if (updateText) {
+              updateText.textContent = "No se pudo activar la actualización. Intentá nuevamente.";
+            }
+          }
+        });
+      }
+
+      navigator.serviceWorker.addEventListener("controllerchange", () => {
+        if (recargando) return;
+
+        if (actualizacionSolicitadaPorEstaPestana) {
+          recargando = true;
+          window.location.reload();
+          return;
+        }
+
+        if (yaTeniaControladorAlIniciar) {
+          mostrarAvisoPestanaSecundaria();
+        } else {
+          yaTeniaControladorAlIniciar = true;
+        }
+      });
+
       navigator.serviceWorker.register("./service-worker.js")
         .then(reg => {
+          currentRegistration = reg;
           console.log("Iguazú Assist SW registrado:", reg.scope);
 
-          // Detectar si hay una actualización disponible
+          // Si ya existe un worker en espera (p. ej. instalado en segundo plano previamente)
+          if (reg.waiting && navigator.serviceWorker.controller) {
+            mostrarAvisoActualizacion(reg.waiting);
+          }
+
+          // Detectar nuevas actualizaciones durante el ciclo de vida
           reg.addEventListener("updatefound", () => {
             const newWorker = reg.installing;
+            if (!newWorker) return;
             console.log("Nueva versión del SW disponible:", newWorker);
 
             newWorker.addEventListener("statechange", () => {
               if (newWorker.state === "installed" && navigator.serviceWorker.controller) {
-                // El nuevo SW está instalado y listo para activarse
                 console.log("Nueva versión del SW instalada y lista.");
-                // Notificar al usuario o recargar automáticamente
-                window.dispatchEvent(new CustomEvent("sw-update-available"));
+                mostrarAvisoActualizacion(newWorker);
               }
             });
           });
         })
         .catch(err => console.error("Error SW:", err));
-
-      // Detectar cuando el SW toma control (nueva versión activa)
-      window.addEventListener("controllerchange", () => {
-        console.log("SW actualizado, recargando página...");
-        window.location.reload();
-      });
     });
   }
 

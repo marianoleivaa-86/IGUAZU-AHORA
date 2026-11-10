@@ -1,15 +1,16 @@
-const CACHE_NAME = "iguazu-assist-v48";
+const CACHE_NAME = "iguazu-assist-v49";
+const HISTORICAL_CACHES = ["iguazu-assist-v48", "iguazu-assist-v47"];
 const APP_SHELL = [
   "./",
   "./index.html",
   "./place-translations.js",
-  "./style.css?v=35",
+  "./style.css?v=36",
   "./i18n.js",
   "./data.js",
   "./agenda-eventos.js",
   "./app.js",
-  "./planificador-inteligente.js",
-  "./tuki-asistente.js?v=31",
+  "./planificador-inteligente.js?v=32",
+  "./tuki-asistente.js?v=32",
   "./manifest.json",
   "./icon.svg",
   "./icon-180.png",
@@ -68,15 +69,20 @@ self.addEventListener("install", event => {
       .then(cache => cache.add(OPTIONAL_APP_DATA).catch(error => {
         console.info("No se pudo precargar la agenda offline.", error);
       }))
-      .then(() => self.skipWaiting())
   );
+});
+
+self.addEventListener("message", event => {
+  if (event.origin === self.location.origin && event.data && event.data.action === "skipWaiting") {
+    event.waitUntil(self.skipWaiting());
+  }
 });
 
 self.addEventListener("activate", event => {
   event.waitUntil(
     caches.keys()
       .then(keys => Promise.all(
-        keys.filter(key => key.startsWith("iguazu-assist-") && key !== CACHE_NAME)
+        keys.filter(key => key.startsWith("iguazu-assist-") && key !== CACHE_NAME && !HISTORICAL_CACHES.includes(key))
           .map(key => caches.delete(key))
       ))
       .then(() => self.clients.claim())
@@ -101,10 +107,51 @@ async function networkFirst(request) {
   }
 }
 
+function esRecursoEjecutable(url) {
+  return url.pathname.endsWith(".js") || url.pathname.endsWith(".css");
+}
+
+function esRecursoEjecutableActual(url) {
+  const v = url.searchParams.get("v");
+  if (url.pathname.endsWith("style.css")) return v === "36";
+  if (url.pathname.endsWith("tuki-asistente.js")) return v === "32";
+  if (url.pathname.endsWith("planificador-inteligente.js")) return v === "32";
+  if (
+    url.pathname.endsWith("app.js") ||
+    url.pathname.endsWith("i18n.js") ||
+    url.pathname.endsWith("place-translations.js") ||
+    url.pathname.endsWith("agenda-eventos.js")
+  ) {
+    return !url.searchParams.has("v");
+  }
+  return false;
+}
+
 async function cacheFirst(request) {
   const cache = await caches.open(CACHE_NAME);
   const cached = await cache.match(request);
   if (cached) return cached;
+
+  for (const historicalName of HISTORICAL_CACHES) {
+    try {
+      const existe = await caches.has(historicalName);
+      if (!existe) continue;
+      const historicalCache = await caches.open(historicalName);
+      const historicalMatch = await historicalCache.match(request);
+      if (historicalMatch) return historicalMatch;
+    } catch (_) {
+      // Si la caché histórica no existe o falla, continuar
+    }
+  }
+
+  const url = new URL(request.url);
+  if (esRecursoEjecutable(url) && !esRecursoEjecutableActual(url)) {
+    return new Response("Recurso histórico no disponible en caché local", {
+      status: 404,
+      statusText: "Historical version not available"
+    });
+  }
+
   try {
     const response = await fetch(request);
     if (response && (response.ok || response.type === "opaque")) {
