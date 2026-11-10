@@ -369,7 +369,7 @@ function inicializarExperienciaPwa() {
     window.addEventListener("beforeinstallprompt", event => {
         event.preventDefault();
         deferredInstallPrompt = event;
-        installButton?.classList.add("hidden");
+        installButton?.classList.remove("hidden");
     });
     window.addEventListener("appinstalled", () => {
         deferredInstallPrompt = null;
