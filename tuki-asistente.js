@@ -17,7 +17,7 @@ let tukiAgendaPromise = null;
 let tukiAgendaEventos = [];
 let tukiAgendaError = null;
 // Memoria temporal: vive únicamente en esta carga de la página y nunca se persiste.
-const TUKI_MEMORIA_SESION_INICIAL = () => ({ interes: null, compania: null, presupuesto: null, tiempo: null, lluvia: null, lugaresReferenciados: [], historialRecomendaciones: [] });
+const TUKI_MEMORIA_SESION_INICIAL = () => ({ interes: null, compania: null, presupuesto: null, tiempo: null, lluvia: null, lugarReferenciaConversacional: null, lugaresReferenciados: [], historialRecomendaciones: [] });
 let tukiMemoriaSesion = TUKI_MEMORIA_SESION_INICIAL();
 
 function tukiText(key, fallback) {
@@ -102,7 +102,7 @@ function interpretarConsultaTuki(consulta) {
         ahora: consultaTukiIncluye(texto, ["ahora", "abierto", "abiertos", "en este momento"]),
         manana: consultaTukiIncluye(texto, ["mañana", "manana"]),
         lluvia: consultaTukiIncluye(texto, ["llueve", "lluvia", "lloviendo", "mojar"]),
-        cerca: consultaTukiIncluye(texto, ["cerca", "cercano", "cercanos", "a pie", "caminando"]),
+        cerca: consultaTukiIncluye(texto, ["cerca", "cercano", "cercanos", "a pie", "caminando", "lejos", "distancia", "distante"]),
         consultaHorario: consultaTukiIncluye(texto, ["horario", "abre", "cierra", "abierto", "abiertos"]),
         consultaPrecio: consultaTukiIncluye(texto, ["precio", "cuesta", "cuanto", "sale", "tarifa", "presupuesto", "economico", "barato"]),
         ambigua: false
@@ -262,6 +262,15 @@ function detectarReferenciaAmbiguaTuki(texto) {
         /\b(esa opcion|ese lugar|la anterior|el anterior|cual de esos|esos|esas|el primero|la primera|el segundo|la segunda|el tercero|la tercera|primer lugar|segunda opcion)\b/.test(texto);
 }
 
+function detectarConsultaContextualLugarTuki(texto) {
+    const normalizado = normalizarConsultaTuki(texto);
+    const tieneReferencia = /\b(ahi|alli|ese lugar|esa opcion|ese sitio)\b/.test(normalizado);
+    const consultaActividad = /\b(que|cual(?:es)?)\b.*\b(hacer|actividades?|experiencias?)\b/.test(normalizado);
+    const consultaPrecioEntrada = /\b(cuanto|cuesta|costo|precio|sale|tarifa)\b.*\b(entrar|entrada|ingreso)\b/.test(normalizado);
+    const consultaDistancia = /\b(lejos|distancia|distante)\b/.test(normalizado);
+    return tieneReferencia && (consultaActividad || consultaPrecioEntrada || consultaDistancia);
+}
+
 function esSeguimientoTuki(texto) {
     return /^(y\b|ademas\b|tambien\b|otra\b|otro\b|mas\b|algo mas\b|si\b|pero\b|mejor\b|prefiero\b|vamos\b|voy\b|estoy\b|en ese caso\b)/.test(texto);
 }
@@ -278,8 +287,27 @@ function actualizarMemoriaYResolverSeguimientoTuki(intencion) {
         return { intencion, pedirAclaracion: true };
     }
 
-    const nuevoInteres = intencion.ambigua ? null : intencion.interes;
-    const cambioTema = Boolean(nuevoInteres && nuevoInteres !== tukiMemoriaSesion.interes);
+    const esReferenciaOrdinal = indiceOrdinal !== null;
+    const esConsultaContextualLugar = detectarConsultaContextualLugarTuki(texto);
+    const esSeguimientoLugarSingular = Boolean(
+        tukiMemoriaSesion.lugarReferenciaConversacional &&
+        intencion.consultaHorario &&
+        (intencion.ahora || referenciaAmbigua)
+    );
+    const esConsultaIndependienteCircuitos = /\bcircuitos?\b/.test(texto) &&
+        !esConsultaContextualLugar &&
+        !esReferenciaOrdinal;
+    const nuevoInteres = intencion.ambigua && !esConsultaIndependienteCircuitos
+        ? null
+        : intencion.interes;
+    const dependeDeReferenciaActiva = esConsultaContextualLugar ||
+        esReferenciaOrdinal ||
+        esSeguimientoLugarSingular;
+    const cambioTema = Boolean(
+        nuevoInteres &&
+        nuevoInteres !== tukiMemoriaSesion.interes &&
+        !dependeDeReferenciaActiva
+    );
     if (nuevoInteres) tukiMemoriaSesion.interes = nuevoInteres;
 
     const companiaExplicita = consultaTukiIncluye(texto, ["pareja", "romantico", "romantica", "novio", "novia", "chicos", "niños", "ninos", "hijos", "nenes", "familia", "familiar", "amigos", "grupo", "solo", "sola"]);
@@ -296,6 +324,13 @@ function actualizarMemoriaYResolverSeguimientoTuki(intencion) {
 
     // Las restricciones situacionales no se arrastran a un tema nuevo.
     if (cambioTema) tukiMemoriaSesion.lluvia = intencion.lluvia ? true : null;
+
+    // Un cambio de tema invalida las referencias conversacionales activas, pero
+    // conserva el historial para comparaciones o referencias explícitas posteriores.
+    if (cambioTema) {
+        tukiMemoriaSesion.lugarReferenciaConversacional = null;
+        tukiMemoriaSesion.lugaresReferenciados = [];
+    }
 
     const memoriaTieneTema = Boolean(tukiMemoriaSesion.interes);
     const pideOtrosLugares = /\b(otr[oa]s?\s+(?:tres\s+)?lugares|otr[oa]s?\s+opciones|nuev[oa]s?\s+opciones|nuev[oa]s?\s+lugares|recomenda(?:me)?\s+otr[oa]s?)\b/.test(texto);
@@ -352,16 +387,102 @@ function puntajeGastoReferenciaTuki(lugar) {
 function resolverReferenciaLugarTuki(intencion, contexto) {
     const lugares = tukiMemoriaSesion.lugaresReferenciados;
     const historial = tukiMemoriaSesion.historialRecomendaciones || [];
+    const lugarConversacional = tukiMemoriaSesion.lugarReferenciaConversacional;
     const texto = intencion.texto;
     const indice = indiceLugarReferenciadoTuki(texto);
+    const tieneReferenciaExplicita = /\b(ahi|alli|ese lugar|esa opcion|ese sitio)\b/.test(texto);
     const referenciaDemostrativa = detectarReferenciaAmbiguaTuki(texto) || /\b(ese lugar|esa opcion|esos lugares|de esos)\b/.test(texto);
     const consultaMasCercano = intencion.cerca && /\b(cual|cuales|queda|quedan|mas cerca|cercano)\b/.test(texto);
     const consultaComparativaPrecio = intencion.consultaPrecio && /\b(mas barato|mas economico|cuesta menos|mas caro)\b/.test(texto);
+    const consultaActividadEnLugar = detectarConsultaContextualLugarTuki(texto) && /\b(hacer|actividad|actividades|experiencia|experiencias)\b/.test(texto);
+    const consultaCircuitosEnLugar = /\bcircuitos?\b/.test(texto) && Boolean(lugarConversacional || lugares.length);
+    const consultaPrecioEntradaEnLugar = intencion.consultaPrecio && /\b(entrar|entrada|ingreso)\b/.test(texto) && (tieneReferenciaExplicita || Boolean(lugarConversacional));
+    const consultaDistanciaLugar = intencion.cerca && /\b(lejos|distancia|distante)\b/.test(texto) && (tieneReferenciaExplicita || Boolean(lugarConversacional));
     const consultaEstadoLugar = intencion.consultaHorario && /\b(abierto|abierta|abre|cerrado|cerrada|horario|puedo ir)\b/.test(texto) &&
         !buscarLugarMencionadoTuki(texto);
     const consultaDisponibilidadManana = intencion.manana && (
         /\b(puedo ir|se puede ir|esta abierto|abierto)\b/.test(texto) || (lugares.length > 0 && esSeguimientoTuki(texto))
     );
+
+    if (consultaActividadEnLugar || consultaCircuitosEnLugar || consultaPrecioEntradaEnLugar) {
+        const candidatos = lugares.length > 0 ? lugares : (lugarConversacional ? [lugarConversacional] : []);
+        if (candidatos.length !== 1) {
+            return {
+                ...aclararReferenciaLugarTuki(intencion, candidatos),
+                contexto,
+                preservarReferenciasTuki: true
+            };
+        }
+
+        const lugar = candidatos[0];
+        if (consultaPrecioEntradaEnLugar) {
+            const precio = lugar.precio || {};
+            if (lugar.gratuito === true || precio.estado === "gratuito") {
+                return {
+                    texto: `Según mi catálogo, ${tukiPlaceText(lugar, "nombre", lugar.nombre)}: la entrada figura como gratuita.`,
+                    lugares: [lugar], contexto, intencion, fuenteUbicacion: null, exacta: true, preservarReferenciasTuki: true
+                };
+            }
+            if (!precioTukiEstaConfirmado(lugar)) {
+                return {
+                    texto: construirAvisoPrecioNoConfirmadoTuki(lugar),
+                    lugares: [lugar], contexto, intencion, fuenteUbicacion: null, exacta: false, preservarReferenciasTuki: true
+                };
+            }
+            const detallePrecio = precio.texto || lugar.precioTexto || (
+                precio.monto !== null && precio.monto !== undefined && Number.isFinite(Number(precio.monto))
+                    ? `${precio.moneda || ""} ${precio.monto}${precio.unidad ? ` por ${precio.unidad}` : ""}`.trim()
+                    : "El catálogo registra tarifas confirmadas y variables."
+            );
+            const fuentePrecio = precio.fuente || precio.fuenteUrl;
+            const montoConfirmado = precio.monto !== null && precio.monto !== undefined && precio.monto !== "" && Number.isFinite(Number(precio.monto));
+            return {
+                texto: `Según mi catálogo, ${tukiPlaceText(lugar, "nombre", lugar.nombre)}: ${detallePrecio}${fuentePrecio ? ` Fuente: ${fuentePrecio}` : ""}`,
+                lugares: [lugar], contexto, intencion, fuenteUbicacion: null, exacta: Boolean(precio.texto || lugar.precioTexto || montoConfirmado), preservarReferenciasTuki: true
+            };
+        }
+
+        const descripcion = tukiPlaceText(lugar, "descripcion", lugar.descripcion);
+        return {
+            texto: descripcion
+                ? `En ${tukiPlaceText(lugar, "nombre", lugar.nombre)}: ${descripcion}`
+                : `No tengo información confirmada sobre actividades o circuitos de ${tukiPlaceText(lugar, "nombre", lugar.nombre)} en el catálogo.`,
+            lugares: [lugar], contexto, intencion, fuenteUbicacion: null, exacta: Boolean(descripcion), preservarReferenciasTuki: true
+        };
+    }
+
+    if (consultaDistanciaLugar) {
+        const candidatos = lugares.length > 0 ? lugares : (lugarConversacional ? [lugarConversacional] : []);
+        if (candidatos.length !== 1) {
+            return {
+                ...aclararReferenciaLugarTuki(intencion, candidatos),
+                contexto,
+                preservarReferenciasTuki: true
+            };
+        }
+        const lugar = candidatos[0];
+        const coordenadasLugar = lugar.coordenadas;
+        const ubicacion = contexto?.ubicacion;
+        const coordenadasOrigen = ubicacion?.coords;
+        if (!coordenadasLugar || !Number.isFinite(Number(coordenadasLugar.lat)) || !Number.isFinite(Number(coordenadasLugar.lng))) {
+            return {
+                texto: `No tengo coordenadas confirmadas para calcular la distancia hasta ${tukiPlaceText(lugar, "nombre", lugar.nombre)}.`,
+                lugares: [lugar], contexto, intencion, fuenteUbicacion: null, exacta: false, preservarReferenciasTuki: true
+            };
+        }
+        if (ubicacion?.fuente !== "gps" || !coordenadasOrigen || !Number.isFinite(Number(coordenadasOrigen.lat)) || !Number.isFinite(Number(coordenadasOrigen.lng))) {
+            return {
+                texto: `No puedo confirmar si ${tukiPlaceText(lugar, "nombre", lugar.nombre)} queda lejos sin una ubicación GPS actual fiable. La referencia disponible es aproximada o guardada.`,
+                lugares: [lugar], contexto, intencion, fuenteUbicacion: null, exacta: false, preservarReferenciasTuki: true
+            };
+        }
+        const distancia = calcularDistanciaKm(Number(coordenadasOrigen.lat), Number(coordenadasOrigen.lng), Number(coordenadasLugar.lat), Number(coordenadasLugar.lng));
+        return {
+            texto: `${tukiPlaceText(lugar, "nombre", lugar.nombre)} queda a unos ${formatearDistancia(distancia)} de tu ubicación GPS actual.`,
+            lugares: [{ ...lugar, distanciaTuki: distancia }], contexto, intencion,
+            fuenteUbicacion: "tu ubicación GPS actual", exacta: true, preservarReferenciasTuki: true
+        };
+    }
 
     if (consultaMasCercano) {
         const pideOriginal = /\b(original(?:es|mente)?|primer[ao]s?)\b/.test(texto);
@@ -578,9 +699,11 @@ function respuestaPlanificadorNoDisponibleTuki(intencion, contexto) {
 }
 
 function precioTukiEstaConfirmado(lugar) {
+    const montoValido = lugar?.precio?.monto !== null && lugar?.precio?.monto !== undefined && lugar?.precio?.monto !== "" &&
+        Number.isFinite(Number(lugar.precio.monto));
+    const tarifasValidas = lugar?.precio?.tarifas && typeof lugar.precio.tarifas === "object" && Object.keys(lugar.precio.tarifas).length > 0;
     return lugar?.precio?.estado === "confirmado" && (
-        Number.isFinite(Number(lugar.precio.monto)) ||
-        (lugar.precio.tarifas && typeof lugar.precio.tarifas === "object")
+        montoValido || tarifasValidas
     );
 }
 
@@ -790,6 +913,15 @@ function resolverConsultaTukiInterna(consulta, opciones = {}) {
         };
     }
 
+    const consultaContextual = detectarConsultaContextualLugarTuki(intencionInicial.texto) ||
+        (/\bcircuitos?\b/.test(intencionInicial.texto) && Boolean(tukiMemoriaSesion.lugarReferenciaConversacional || tukiMemoriaSesion.lugaresReferenciados.length));
+    const consultaIndependiente = !consultaContextual && !esSeguimientoTuki(intencionInicial.texto) && (
+        (intencionInicial.interes && !intencionInicial.ambigua) || intencionInicial.cerca
+    );
+    if (consultaIndependiente && !buscarLugarMencionadoTuki(intencionInicial.texto)) {
+        tukiMemoriaSesion.lugarReferenciaConversacional = null;
+    }
+
     const { intencion, pedirAclaracion } = actualizarMemoriaYResolverSeguimientoTuki(intencionInicial);
     if (pedirAclaracion) {
         return aclararReferenciaLugarTuki(intencion, tukiMemoriaSesion.lugaresReferenciados);
@@ -932,10 +1064,11 @@ function resolverConsultaTukiInterna(consulta, opciones = {}) {
 	    const adaptacion = resultado.adaptacion ?? { activa: false, mensaje: "" };
 
 	    if (resultado.lugares.length === 0) {
-	        if (esNuevaConsultaExplicitaTuki(intencionInicial)) {
-	            tukiMemoriaSesion.lugaresReferenciados = [];
-	            tukiMemoriaSesion.historialRecomendaciones = [];
-	        }
+        if (esNuevaConsultaExplicitaTuki(intencionInicial)) {
+            tukiMemoriaSesion.lugarReferenciaConversacional = null;
+            tukiMemoriaSesion.lugaresReferenciados = [];
+            tukiMemoriaSesion.historialRecomendaciones = [];
+        }
 	        const mensaje = adaptacion.mensaje || "No encontré opciones compatibles con esos criterios.";
         return {
 	            texto: mensaje,
@@ -991,9 +1124,8 @@ function resolverConsultaTuki(consulta, opciones = {}) {
         }
         tukiMemoriaSesion.historialRecomendaciones.push([...lugares]);
     } else if (lugares.length === 1) {
-        const nombre = lugares[0].nombre;
-        const yaReferenciado = tukiMemoriaSesion.lugaresReferenciados.some(lugar => lugar.id === lugares[0].id || lugar.nombre === nombre);
-        if (!yaReferenciado) tukiMemoriaSesion.lugaresReferenciados = [...lugares];
+        tukiMemoriaSesion.lugarReferenciaConversacional = lugares[0];
+        tukiMemoriaSesion.lugaresReferenciados = [...lugares];
     }
     return respuesta;
 }

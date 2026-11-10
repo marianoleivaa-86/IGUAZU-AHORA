@@ -1,4 +1,4 @@
-const CACHE_NAME = "iguazu-assist-v49";
+const CACHE_NAME = "iguazu-assist-v50";
 const HISTORICAL_CACHES = ["iguazu-assist-v48", "iguazu-assist-v47"];
 const APP_SHELL = [
   "./",
@@ -10,7 +10,7 @@ const APP_SHELL = [
   "./agenda-eventos.js",
   "./app.js",
   "./planificador-inteligente.js?v=32",
-  "./tuki-asistente.js?v=32",
+  "./tuki-asistente.js?v=33",
   "./manifest.json",
   "./icon.svg",
   "./icon-180.png",
@@ -114,7 +114,7 @@ function esRecursoEjecutable(url) {
 function esRecursoEjecutableActual(url) {
   const v = url.searchParams.get("v");
   if (url.pathname.endsWith("style.css")) return v === "36";
-  if (url.pathname.endsWith("tuki-asistente.js")) return v === "32";
+  if (url.pathname.endsWith("tuki-asistente.js")) return v === "33";
   if (url.pathname.endsWith("planificador-inteligente.js")) return v === "32";
   if (
     url.pathname.endsWith("app.js") ||

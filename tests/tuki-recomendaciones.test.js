@@ -36,17 +36,45 @@ function lugar(overrides = {}) {
     };
 }
 
+function parqueNacionalIguazu(overrides = {}) {
+    const precioTexto = "Entrada oficial: residentes nacionales AR$ 25.000; visitantes internacionales AR$ 60.000";
+    return lugar({
+        id: "pni",
+        nombre: "Parque Nacional Iguazú",
+        categoria: "naturaleza",
+        descripcion: "Maravilla natural del mundo. Circuitos Superior, Inferior y pasarela hacia la majestuosa Garganta del Diablo.",
+        coordenadas: { lat: -25.6953, lng: -54.4367 },
+        horario: "08:00 a 18:00 (ingreso hasta las 16:30)",
+        rangoHorario: { apertura: 8, cierre: 18 },
+        precioTexto,
+        precio: {
+            tipo: "variable", monto: null, moneda: "ARS", unidad: "entrada", estado: "confirmado",
+            fuente: "https://example.test/tarifas-pni", tarifas: { residentesNacionales: 25000, visitantesInternacionales: 60000 }, texto: precioTexto
+        },
+        gratuito: false,
+        abiertoEsperado: true,
+        ...overrides
+    });
+}
+
 function distanciaKm(lat1, lng1, lat2, lng2) {
     const dLat = (lat2 - lat1) * 111;
     const dLng = (lng2 - lng1) * 111;
     return Math.sqrt(dLat ** 2 + dLng ** 2);
 }
 
-function crearTuki({ lugares = [], clima = { estado: "listo", lluvia: false, tormenta: false }, disponible = () => true, contextoReal = false, planificador = null, planificadorDisponible = true } = {}) {
+function crearTuki({ lugares = [], clima = { estado: "listo", lluvia: false, tormenta: false }, disponible = () => true, contextoReal = false, planificador = null, planificadorDisponible = true, panelDisponible = false } = {}) {
     let climaActual = { ...clima };
     const llamadasPlanificador = [];
     const llamadasDisponibilidad = [];
     const llamadasContextoAhora = [];
+    const crearElementoUI = () => ({ classList: { add() {}, remove() {}, toggle() {} }, setAttribute() {}, focus() {} });
+    const elementosUI = panelDisponible ? {
+        "#tuki-panel": crearElementoUI(),
+        "#tuki-backdrop": crearElementoUI(),
+        "#tuki-fab": crearElementoUI(),
+        "#tuki-input": crearElementoUI()
+    } : {};
     const construirPlanConFallback = planificador || (opciones => {
         llamadasPlanificador.push({ ...opciones, clima: { ...climaActual } });
         return {
@@ -94,8 +122,9 @@ function crearTuki({ lugares = [], clima = { estado: "listo", lluvia: false, tor
         document: {
             readyState: "loading",
             baseURI: "https://example.test/",
+            activeElement: crearElementoUI(),
             addEventListener() {},
-            querySelector() { return null; },
+            querySelector(selector) { return elementosUI[selector] || null; },
             querySelectorAll() { return []; },
             body: { classList: { add() {}, remove() {} } }
         },
@@ -148,7 +177,7 @@ function crearTuki({ lugares = [], clima = { estado: "listo", lluvia: false, tor
         };
     }
     vm.runInNewContext(TUKI_SOURCE, contexto);
-    return { api: contexto.window.TukiAsistente, ventana, contexto, llamadasContextoAhora };
+    return { api: contexto.window.TukiAsistente, ventana, contexto, llamadasContextoAhora, llamadasPlanificador };
 }
 
 function ejecutarConsultaConContextoReal(consulta, lugares = [lugar()]) {
@@ -1007,6 +1036,186 @@ test("el reconocimiento nominal identifica nombres completos y variantes válida
     const rAripuca = api.resolver("¿Qué horario tiene La Aripuca?", { ahora: RELOJ });
     assert.equal(rAripuca.lugares[0].id, "aripuca");
     assert.match(rAripuca.texto, /La Aripuca/);
+});
+
+test("Tuki mantiene Parque Nacional Iguazú durante todo el diálogo contextual de seis consultas", () => {
+    const parque = parqueNacionalIguazu();
+    const propuestasGenericas = [
+        lugar({ id: "hito", nombre: "Hito Tres Fronteras", categoria: "actividades" }),
+        lugar({ id: "mirador", nombre: "Mirador del Río", categoria: "paseos" })
+    ];
+    const { api } = crearTuki({ lugares: [parque, ...propuestasGenericas] });
+
+    const inicial = api.resolver("Parque Nacional Iguazú", { ahora: RELOJ });
+    assert.equal(inicial.lugares[0].id, "pni");
+
+    const actividades = api.resolver("¿Y qué puedo hacer ahí?", { ahora: RELOJ });
+    assert.equal(actividades.lugares.length, 1);
+    assert.equal(actividades.lugares[0].id, "pni");
+    assert.match(actividades.texto, /Circuitos Superior, Inferior/);
+    assert.doesNotMatch(actividades.texto, /Hito Tres Fronteras|Mirador del Río/);
+
+    const precio = api.resolver("¿Cuánto cuesta entrar ahí?", { ahora: RELOJ });
+    assert.equal(precio.lugares.length, 1);
+    assert.equal(precio.lugares[0].id, "pni");
+    assert.equal(precio.exacta, true);
+    assert.match(precio.texto, /AR\$ 25\.000/);
+    assert.match(precio.texto, /tarifas-pni/);
+
+    const circuitos = api.resolver("¿Qué circuitos tiene?", { ahora: RELOJ });
+    assert.equal(circuitos.lugares[0].id, "pni");
+    assert.match(circuitos.texto, /Superior, Inferior/);
+    assert.match(circuitos.texto, /Garganta del Diablo/);
+
+    const horario = api.resolver("¿Está abierto ahora?", { ahora: RELOJ });
+    assert.equal(horario.lugares[0].id, "pni");
+    assert.match(horario.texto, /08:00 a 18:00/);
+
+    const distancia = api.resolver("¿Y ese lugar queda lejos?", { ahora: RELOJ });
+    assert.equal(distancia.lugares[0].id, "pni");
+    assert.equal(distancia.fuenteUbicacion, "tu ubicación GPS actual");
+    assert.ok(Number.isFinite(distancia.lugares[0].distanciaTuki));
+    assert.match(distancia.texto, /GPS actual/);
+});
+
+test("la consulta contextual de precio distingue tarifa gratuita, confirmada y no confirmada", () => {
+    const gratuito = lugar({ id: "gratis", nombre: "Paseo Gratuito Iguazú", gratuito: true, precio: { estado: "gratuito", monto: 0 } });
+    const desconocido = lugar({ id: "sin-precio", nombre: "Reserva Sin Tarifa", precioTexto: "", precio: { estado: "confirmado", monto: null, tarifas: {}, texto: "" } });
+    for (const candidato of [gratuito, desconocido]) {
+        const { api } = crearTuki({ lugares: [candidato] });
+        api.resolver(candidato.nombre, { ahora: RELOJ });
+        const respuesta = api.resolver("¿Cuánto cuesta entrar ahí?", { ahora: RELOJ });
+        assert.equal(respuesta.lugares[0].id, candidato.id);
+        if (candidato.id === "gratis") {
+            assert.equal(respuesta.exacta, true);
+            assert.match(respuesta.texto, /gratuita/);
+        } else {
+            assert.equal(respuesta.exacta, false);
+            assert.match(respuesta.texto, /No tengo un precio actualizado confirmado/);
+            assert.doesNotMatch(respuesta.texto, /AR\$\s*0/);
+        }
+    }
+});
+
+test("una recomendación independiente de comida cambia el tema y no conserva al parque como respuesta", () => {
+    const parque = parqueNacionalIguazu();
+    const restaurantes = [
+        lugar({ id: "resto-1", nombre: "Café Uno", categoria: "comida" }),
+        lugar({ id: "resto-2", nombre: "Café Dos", categoria: "comida" }),
+        lugar({ id: "resto-3", nombre: "Café Tres", categoria: "comida" })
+    ];
+    const { api } = crearTuki({ lugares: [parque, ...restaurantes] });
+    api.resolver("Parque Nacional Iguazú", { ahora: RELOJ });
+
+    const respuesta = api.resolver("Recomendame lugares para comer", { ahora: RELOJ });
+    assert.ok(respuesta.lugares.length > 0);
+    assert.ok(respuesta.lugares.every(item => item.categoria === "comida"));
+    assert.ok(!respuesta.lugares.some(item => item.id === "pni"));
+});
+
+test("la secuencia Parque Nacional Iguazú, comida y circuitos separa el tema vigente de las referencias anteriores", () => {
+    const parque = parqueNacionalIguazu();
+    const restaurantes = [
+        lugar({ id: "resto-secuencia-1", nombre: "Café Secuencia Uno", categoria: "comida" }),
+        lugar({ id: "resto-secuencia-2", nombre: "Café Secuencia Dos", categoria: "comida" }),
+        lugar({ id: "resto-secuencia-3", nombre: "Café Secuencia Tres", categoria: "comida" })
+    ];
+    const circuitos = [
+        lugar({ id: "circuito-superior", nombre: "Circuito Superior", categoria: "actividades" }),
+        lugar({ id: "circuito-inferior", nombre: "Circuito Inferior", categoria: "actividades" })
+    ];
+    const { api } = crearTuki({
+        lugares: [parque, ...restaurantes, ...circuitos],
+        planificador: opciones => ({
+            lugares: opciones.interes === "actividades" ? circuitos : restaurantes,
+            contextoPlan: opciones.ahora,
+            adaptacion: { activa: false, mensaje: "" }
+        })
+    });
+
+    const consultaParque = api.resolver("Parque Nacional Iguazú", { ahora: RELOJ });
+    assert.equal(consultaParque.lugares[0].id, "pni");
+
+    const consultaComida = api.resolver("Recomendame lugares para comer", { ahora: RELOJ });
+    assert.deepEqual(consultaComida.lugares.map(item => item.id), restaurantes.map(item => item.id));
+
+    const consultaCircuitos = api.resolver("¿Qué circuitos tiene?", { ahora: RELOJ });
+    assert.equal(consultaCircuitos.intencion.interes, "actividades");
+    assert.deepEqual(consultaCircuitos.lugares.map(item => item.id), circuitos.map(item => item.id));
+    assert.ok(!consultaCircuitos.lugares.some(item => item.id === "pni"));
+});
+
+test("las consultas independientes de actividades y cercanía siguen usando el planificador y el GPS", () => {
+    const parque = parqueNacionalIguazu();
+    const lugarCercano = lugar({ id: "cercano", nombre: "Paseo Cercano", categoria: "naturaleza", coordenadas: { lat: -25.601, lng: -54.57 } });
+    const { api, llamadasPlanificador } = crearTuki({ lugares: [parque, lugarCercano] });
+    api.resolver("Parque Nacional Iguazú", { ahora: RELOJ });
+
+    const antes = llamadasPlanificador.length;
+    api.resolver("¿Qué actividades hay?", { ahora: RELOJ });
+    assert.ok(llamadasPlanificador.length > antes, "la pregunta independiente debe llegar al planificador general");
+
+    const cerca = api.resolver("¿Qué hay cerca?", { ahora: RELOJ });
+    assert.equal(cerca.lugares[0].id, "cercano");
+    assert.equal(cerca.fuenteUbicacion, "tu ubicación GPS actual");
+});
+
+test("una anáfora de lugar pide aclaración si hay varias recomendaciones posibles", () => {
+    const opciones = [
+        lugar({ id: "opcion-1", nombre: "Opción Uno", categoria: "naturaleza" }),
+        lugar({ id: "opcion-2", nombre: "Opción Dos", categoria: "naturaleza" }),
+        lugar({ id: "opcion-3", nombre: "Opción Tres", categoria: "naturaleza" })
+    ];
+    const { api } = crearTuki({ lugares: opciones });
+    api.resolver("Quiero visitar naturaleza", { ahora: RELOJ });
+
+    const respuesta = api.resolver("¿Qué puedo hacer ahí?", { ahora: RELOJ });
+    assert.equal(respuesta.exacta, false);
+    assert.equal(respuesta.lugares.length, 3);
+    assert.match(respuesta.texto, /No quiero adivinar|¿a cuál|cuál de/i);
+});
+
+test("la comparación ordinal conserva la selección del tercer lugar", () => {
+    const opciones = [
+        lugar({ id: "opcion-1", nombre: "Opción Alta", categoria: "naturaleza", nivelGasto: "alto" }),
+        lugar({ id: "opcion-2", nombre: "Opción Media", categoria: "naturaleza", nivelGasto: "medio" }),
+        lugar({ id: "opcion-3", nombre: "Opción Económica", categoria: "naturaleza", nivelGasto: "economico" })
+    ];
+    const { api } = crearTuki({ lugares: opciones });
+    api.resolver("Quiero visitar naturaleza", { ahora: RELOJ });
+
+    const respuesta = api.resolver("¿Y el tercer lugar es más barato?", { ahora: RELOJ });
+    assert.equal(respuesta.lugares[0].id, "opcion-3");
+    assert.match(respuesta.texto, /Según los niveles de gasto del catálogo/);
+});
+
+test("la distancia del lugar referenciado informa cuando no hay GPS actual fiable", () => {
+    const parque = parqueNacionalIguazu();
+    const { api, ventana } = crearTuki({ lugares: [parque] });
+    ventana.contextoDeAhora = () => ({
+        momento: "mañana", horaNumero: 10, horaTexto: "10:00", diaSemana: 5,
+        ubicacion: { fuente: "guardada", coords: { lat: -25.6, lng: -54.57 } }
+    });
+    api.resolver("Parque Nacional Iguazú", { ahora: RELOJ });
+
+    const respuesta = api.resolver("¿Y ese lugar queda lejos?", { ahora: RELOJ });
+    assert.equal(respuesta.lugares[0].id, "pni");
+    assert.equal(respuesta.exacta, false);
+    assert.match(respuesta.texto, /sin una ubicación GPS actual fiable/);
+    assert.doesNotMatch(respuesta.texto, /km/);
+});
+
+test("abrir y cerrar el panel no reinicia la referencia conversacional de Tuki", () => {
+    const parque = parqueNacionalIguazu();
+    const { api } = crearTuki({ lugares: [parque], panelDisponible: true });
+    api.resolver("Parque Nacional Iguazú", { ahora: RELOJ });
+    api.cerrar();
+    api.abrir();
+    api.cerrar();
+
+    const respuesta = api.resolver("¿Está abierto ahora?", { ahora: RELOJ });
+    assert.equal(respuesta.lugares[0].id, "pni");
+    assert.match(respuesta.texto, /08:00 a 18:00/);
 });
 
 test("se resuelve correctamente la colisión entre Pesca y Punto y Punto Iguazú Shopping Mall", () => {
