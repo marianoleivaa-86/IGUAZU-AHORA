@@ -896,3 +896,154 @@ test("el fallback de compañía conserva el interés principal", () => {
     assert.equal(resultado.lugares[0].categoria, "naturaleza");
     assert.equal(resultado.adaptacion.nivel, "compania");
 });
+
+// ============================================================================
+// Pruebas de regresión: Etapa 3.32 (Defectos climáticos y reconocimiento nominal)
+// ============================================================================
+
+test("Tuki con lluvia activa descarta actividades al aire libre y conserva opciones cubiertas", () => {
+    const lugares = [
+        lugar({ id: "aire-libre", nombre: "Mirador Panorámico", categoria: "actividades", alAireLibre: true, planificable: true }),
+        lugar({ id: "cubierto", nombre: "Centro Cultural Cubierto", categoria: "actividades", alAireLibre: false, planificable: true })
+    ];
+    const { api: planificadorReal } = crearPlanificador({ lugares });
+    const { api } = crearTuki({
+        lugares,
+        planificador: planificadorReal.construirPlanConFallback
+    });
+
+    const respuesta = api.resolver("¿Qué puedo hacer si llueve?", { ahora: RELOJ });
+
+    assert.equal(respuesta.exacta, true);
+    assert.ok(respuesta.lugares.length > 0, "Debe devolver al menos una opción cubierta");
+    assert.ok(respuesta.lugares.every(l => l.alAireLibre !== true), "Ningún lugar recomendado debe ser al aire libre");
+    assert.equal(respuesta.lugares[0].id, "cubierto");
+    assert.match(respuesta.texto, /Si llueve, conviene priorizar opciones cubiertas/);
+});
+
+test("Tuki sin lluvia mantiene el comportamiento normal y permite actividades al aire libre", () => {
+    const lugares = [
+        lugar({ id: "aire-libre", nombre: "Mirador Panorámico", categoria: "actividades", alAireLibre: true, planificable: true }),
+        lugar({ id: "cubierto", nombre: "Centro Cultural Cubierto", categoria: "actividades", alAireLibre: false, planificable: true })
+    ];
+    const { api: planificadorReal } = crearPlanificador({ lugares });
+    const { api } = crearTuki({
+        lugares,
+        planificador: planificadorReal.construirPlanConFallback
+    });
+
+    const respuesta = api.resolver("¿Qué actividades me recomendás?", { ahora: RELOJ });
+
+    assert.ok(respuesta.lugares.length > 0);
+    assert.ok(respuesta.lugares.some(l => l.alAireLibre === true), "Debe incluir opciones al aire libre cuando no llueve");
+});
+
+test("una consulta previa de lluvia no contamina las consultas posteriores en la sesión", () => {
+    const lugares = [
+        lugar({ id: "aire-libre", nombre: "Mirador Panorámico", categoria: "actividades", alAireLibre: true, planificable: true }),
+        lugar({ id: "cubierto", nombre: "Centro Cultural Cubierto", categoria: "actividades", alAireLibre: false, planificable: true })
+    ];
+    const { api: planificadorReal } = crearPlanificador({ lugares });
+    const { api, ventana } = crearTuki({
+        lugares,
+        planificador: planificadorReal.construirPlanConFallback
+    });
+
+    // 1. Consulta con lluvia
+    const r1 = api.resolver("¿Qué hacer si llueve?", { ahora: RELOJ });
+    assert.ok(r1.lugares.length > 0);
+    assert.ok(r1.lugares.every(l => l.alAireLibre !== true), "Debe filtrar opciones al aire libre bajo lluvia");
+
+    // 2. Consulta de seguimiento aclarando explícitamente que ya no llueve
+    const r2 = api.resolver("¿Y si no llueve qué actividades hay?", { ahora: RELOJ });
+    assert.ok(r2.lugares.length > 0);
+    assert.ok(r2.lugares.some(l => l.alAireLibre === true), "La consulta posterior sin lluvia debe volver a incluir actividades al aire libre");
+    assert.equal(ventana.PlanificadorAPI.climaActual.lluvia, false, "PlanificadorAPI.climaActual no debe quedar permanentemente en lluvia");
+});
+
+test("las consultas genéricas del informe 3.31 no seleccionan erróneamente establecimientos nominales", () => {
+    const lugares = [
+        lugar({ id: "pesca-punto", nombre: "Pesca y Punto Iguazú", categoria: "actividades", planificable: true }),
+        lugar({ id: "punto-mall", nombre: "Punto Iguazú Shopping Mall", categoria: "actividades", planificable: true }),
+        lugar({ id: "aqva", nombre: "Aqva Restaurant", categoria: "comida", planificable: true }),
+        lugar({ id: "comunidad-mborore", nombre: "Comunidad Mbororé", categoria: "actividades", planificable: true }),
+        lugar({ id: "actividad-gral", nombre: "Centro de Actividades", categoria: "actividades", planificable: true })
+    ];
+    const { api } = crearTuki({ lugares });
+
+    const consultasGenericas = [
+        "¿Qué hacer en Iguazú?",
+        "Quiero hacer astronomía en Iguazú",
+        "¿Hay actividades en Iguazú?",
+        "Busco un restaurant",
+        "Quiero conocer la comunidad"
+    ];
+
+    for (const consulta of consultasGenericas) {
+        const respuesta = api.resolver(consulta, { ahora: RELOJ });
+        if (respuesta.lugares.length === 1 && respuesta.texto.includes("Según mi catálogo")) {
+            assert.notEqual(respuesta.lugares[0].id, "pesca-punto", `La consulta "${consulta}" no debe activar Pesca y Punto`);
+            assert.notEqual(respuesta.lugares[0].id, "aqva", `La consulta "${consulta}" no debe activar Aqva como ficha única`);
+            assert.notEqual(respuesta.lugares[0].id, "comunidad-mborore", `La consulta "${consulta}" no debe activar Comunidad como ficha única`);
+        }
+    }
+});
+
+test("el reconocimiento nominal identifica nombres completos y variantes válidas de establecimientos", () => {
+    const parque = lugar({ id: "pni", nombre: "Parque Nacional Iguazú", categoria: "naturaleza", abiertoEsperado: true });
+    const aripuca = lugar({ id: "aripuca", nombre: "La Aripuca", categoria: "actividades", abiertoEsperado: true });
+    const { api } = crearTuki({ lugares: [parque, aripuca] });
+
+    const { api: apiGenerica } = crearTuki({ lugares: [parque] });
+    const rParqueGenerico = apiGenerica.resolver("parque nacional", { ahora: RELOJ });
+    assert.equal(rParqueGenerico.lugares.length, 0, "Una consulta genérica no debe devolver pni");
+    assert.equal(rParqueGenerico.exacta, false);
+
+    const rParque = api.resolver("¿Está abierto Parque Nacional Iguazú?", { ahora: RELOJ });
+    assert.equal(rParque.lugares[0].id, "pni");
+    assert.match(rParque.texto, /Parque Nacional Iguazú/);
+    assert.match(rParque.texto, /Abierto/);
+
+    const rAripuca = api.resolver("¿Qué horario tiene La Aripuca?", { ahora: RELOJ });
+    assert.equal(rAripuca.lugares[0].id, "aripuca");
+    assert.match(rAripuca.texto, /La Aripuca/);
+});
+
+test("se resuelve correctamente la colisión entre Pesca y Punto y Punto Iguazú Shopping Mall", () => {
+    const pescaPunto = lugar({ id: "pesca-punto", nombre: "Pesca y Punto Iguazú", categoria: "actividades", abiertoEsperado: true });
+    const puntoMall = lugar({ id: "punto-mall", nombre: "Punto Iguazú Shopping Mall", categoria: "actividades", abiertoEsperado: true });
+    // Orden donde Punto Mall va primero en el array (como en el catálogo data.js)
+    const { api } = crearTuki({ lugares: [puntoMall, pescaPunto] });
+
+    const rPesca = api.resolver("¿Está abierto Pesca y Punto?", { ahora: RELOJ });
+    assert.equal(rPesca.lugares[0].id, "pesca-punto", "Debe reconocer Pesca y Punto Iguazú, no el Shopping");
+    assert.match(rPesca.texto, /Pesca y Punto Iguazú/);
+
+    const rMall = api.resolver("¿Está abierto Punto Iguazú Shopping Mall?", { ahora: RELOJ });
+    assert.equal(rMall.lugares[0].id, "punto-mall", "Debe reconocer Punto Iguazú Shopping Mall");
+    assert.match(rMall.texto, /Punto Iguazú Shopping Mall/);
+});
+
+test("las consultas de horario sobre lugares mencionados explícitamente siguen funcionando", () => {
+    const cafe = lugar({ id: "cafe-central", nombre: "Café Central", categoria: "comida", abiertoEsperado: true });
+    const { api } = crearTuki({ lugares: [cafe] });
+
+    const respuesta = api.resolver("¿En qué horario abre Café Central?", { ahora: RELOJ });
+    assert.equal(respuesta.lugares[0].id, "cafe-central");
+    assert.match(respuesta.texto, /Café Central/);
+    assert.match(respuesta.texto, /Abierto/);
+});
+
+test("se conserva la referencia conversacional de seguimiento a un lugar recomendado previamente", () => {
+    const lugares = [
+        lugar({ id: "lugar-1", nombre: "Café de la Selva", categoria: "comida", abiertoEsperado: true }),
+        lugar({ id: "lugar-2", nombre: "Restaurante del Río", categoria: "comida", abiertoEsperado: true })
+    ];
+    const { api } = crearTuki({ lugares });
+
+    api.resolver("¿Dónde puedo ir a comer?", { ahora: RELOJ });
+
+    const rSeguimiento = api.resolver("¿Está abierto ese lugar?", { ahora: RELOJ });
+    assert.ok(rSeguimiento.texto.length > 0);
+    assert.ok(!rSeguimiento.texto.includes("Pesca y Punto"));
+});

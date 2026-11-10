@@ -178,8 +178,10 @@ function construirContextoTuki(intencion) {
                 esNocturnoTardio: false
             };
 
+    let contextoFinal = { ...contexto, desplazamientoDia: 0 };
+
     if (intencion.manana) {
-        return {
+        contextoFinal = {
             ...contexto,
             momento: "mañana",
             horaNumero: 9,
@@ -187,10 +189,8 @@ function construirContextoTuki(intencion) {
             diaSemana: (contexto.diaSemana + 1) % 7,
             desplazamientoDia: 1
         };
-    }
-
-    if (intencion.interes === "noche" && contexto.horaNumero >= 6 && contexto.horaNumero < 18) {
-        return {
+    } else if (intencion.interes === "noche" && contexto.horaNumero >= 6 && contexto.horaNumero < 18) {
+        contextoFinal = {
             ...contexto,
             momento: "noche",
             horaNumero: 20,
@@ -199,7 +199,24 @@ function construirContextoTuki(intencion) {
         };
     }
 
-    return { ...contexto, desplazamientoDia: 0 };
+    if (intencion.lluvia) {
+        const climaLluvia = {
+            ...(contextoFinal.clima || window.PlanificadorAPI?.climaActual || {}),
+            estado: "listo",
+            descripcion: "Escenario con lluvia",
+            lluvia: true,
+            icono: "🌧️"
+        };
+        contextoFinal.clima = climaLluvia;
+        if (contextoFinal.contextoAhora) {
+            contextoFinal.contextoAhora = {
+                ...contextoFinal.contextoAhora,
+                clima: climaLluvia
+            };
+        }
+    }
+
+    return contextoFinal;
 }
 
 function textoFuenteUbicacionTuki(contexto) {
@@ -463,13 +480,86 @@ function resolverReferenciaLugarTuki(intencion, contexto) {
     return null;
 }
 
-function buscarLugarMencionadoTuki(textoNormalizado) {
-    return lugaresReales.find(lugar => {
-        const nombre = normalizarConsultaTuki(lugar.nombre);
-        if (nombre.length >= 5 && textoNormalizado.includes(nombre)) return true;
-        const palabrasClave = nombre.split(" ").filter(palabra => palabra.length >= 6);
-        return palabrasClave.length > 0 && palabrasClave.every(palabra => textoNormalizado.includes(palabra));
-    }) || null;
+const TUKI_PALABRAS_GENERICAS_LUGAR = new Set([
+    "iguazu", "puerto", "misiones", "argentina",
+    "restaurant", "restaurante", "comunidad", "centro", "central",
+    "hotel", "parque", "paseo", "sendero", "museo", "casino",
+    "nacional", "parque nacional", "natural", "reserva", "experiencia",
+    "actividad", "actividades", "salto", "visita",
+    "plaza", "calle", "avenida", "costanera", "parada",
+    "taxis", "remises", "linea", "colectivo", "traslados", "aeropuerto",
+    "night", "club", "disco", "lounge", "bar", "shopping", "mall"
+]);
+
+function generarVariantesNombreLugarTuki(nombreOriginal) {
+    const variantes = new Set();
+    const completo = normalizarConsultaTuki(nombreOriginal);
+    if (completo.length >= 5) variantes.add(completo);
+
+    // 1. Sin texto entre paréntesis: ej. "Güirá Oga (Casa de los Pájaros)" -> "guira oga"
+    const sinParentesis = normalizarConsultaTuki(String(nombreOriginal || "").replace(/\(.*?\)/g, ""));
+    if (sinParentesis.length >= 5) variantes.add(sinParentesis);
+
+    // 2. Sin año de fundación/identificación (ej. "La Rueda 1975" -> "la rueda")
+    const sinAnio = normalizarConsultaTuki(sinParentesis.replace(/\b(19\d\d|20\d\d)\b/g, ""));
+    if (sinAnio.length >= 5) variantes.add(sinAnio);
+
+    // 3. Sin prefijo o sufijo geográfico ("iguazú", "puerto iguazú", etc.)
+    const sinGeo = normalizarConsultaTuki(
+        sinAnio
+            .replace(/\bpuerto iguazu\b/g, "")
+            .replace(/\bdel iguazu\b/g, "")
+            .replace(/\bde iguazu\b/g, "")
+            .replace(/\biguazu\b/g, "")
+    );
+    if (sinGeo.length >= 4 && !TUKI_PALABRAS_GENERICAS_LUGAR.has(sinGeo)) {
+        variantes.add(sinGeo);
+    }
+
+    // 4. Sin sufijos de rubro o establecimiento comunes
+    const sinRubro = normalizarConsultaTuki(
+        sinGeo
+            .replace(/\b(restaurant|restaurante|trattoria|cerveceria|terraza|hotel|resort|shopping mall|disco|lounge|night club|bar)\b/g, "")
+    );
+    if (sinRubro.length >= 4 && !TUKI_PALABRAS_GENERICAS_LUGAR.has(sinRubro)) {
+        variantes.add(sinRubro);
+    }
+
+    return Array.from(variantes);
+}
+
+function buscarLugarMencionadoTuki(textoConsulta, listaLugares = lugaresReales) {
+    const texto = normalizarConsultaTuki(textoConsulta);
+    if (!texto || texto.length < 3 || !Array.isArray(listaLugares)) return null;
+
+    const variantesPorLugar = listaLugares.map(lugar => ({
+        lugar,
+        variantes: generarVariantesNombreLugarTuki(lugar?.nombre)
+    }));
+
+    // Pasada 1: variantes multi-palabra (con al menos un espacio)
+    for (const { lugar, variantes } of variantesPorLugar) {
+        for (const variante of variantes) {
+            if (!variante.includes(" ")) continue;
+            const patron = new RegExp(`(^|\\s)${variante}(\\s|$)`);
+            if (patron.test(texto)) {
+                return lugar;
+            }
+        }
+    }
+
+    // Pasada 2: variantes mono-palabra
+    for (const { lugar, variantes } of variantesPorLugar) {
+        for (const variante of variantes) {
+            if (variante.includes(" ")) continue;
+            const patron = new RegExp(`(^|\\s)${variante}(\\s|$)`);
+            if (patron.test(texto)) {
+                return lugar;
+            }
+        }
+    }
+
+    return null;
 }
 
 function esActividadTuristicaTuki(lugar) {
@@ -687,6 +777,18 @@ function resolverConsultaTukiInterna(consulta, opciones = {}) {
     if (conversacional) return conversacional;
 
     if (intencionInicial.esAgenda) return consultarAgendaTuki(intencionInicial, opciones.ahora || new Date());
+
+    if (/\bparque nacional\b/.test(intencionInicial.texto) && !/\biguazu\b/.test(intencionInicial.texto)) {
+        return {
+            texto: "¿Te referís al Parque Nacional Iguazú? Si buscás otro parque nacional, indicame cuál.",
+            lugares: [],
+            contexto: null,
+            intencion: intencionInicial,
+            fuenteUbicacion: null,
+            exacta: false,
+            conversacional: true
+        };
+    }
 
     const { intencion, pedirAclaracion } = actualizarMemoriaYResolverSeguimientoTuki(intencionInicial);
     if (pedirAclaracion) {
