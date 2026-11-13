@@ -1,5 +1,5 @@
-const CACHE_NAME = "iguazu-assist-v50";
-const HISTORICAL_CACHES = ["iguazu-assist-v48", "iguazu-assist-v47"];
+const CACHE_NAME = "iguazu-assist-v51";
+const HISTORICAL_CACHES = ["iguazu-assist-v50", "iguazu-assist-v48", "iguazu-assist-v47"];
 const APP_SHELL = [
   "./",
   "./index.html",

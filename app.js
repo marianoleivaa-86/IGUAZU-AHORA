@@ -361,6 +361,8 @@ function mostrarToast(mensaje) {
 // ========================================================
 // INICIALIZACIÓN AL CARGAR EL DOM
 // ========================================================
+let listenersConectividadPwaRegistrados = false;
+
 function inicializarExperienciaPwa() {
     const installButton = document.querySelector("#install-app-btn");
     const offlineBanner = document.querySelector("#offline-readiness-banner");
@@ -393,7 +395,30 @@ function inicializarExperienciaPwa() {
             try { localStorage.setItem(APP_CONSTANTS.OFFLINE_READY_NOTICE_KEY, "1"); } catch (error) { /* almacenamiento opcional */ }
         }, { once: true });
     }
+
+    if (!listenersConectividadPwaRegistrados) {
+        listenersConectividadPwaRegistrados = true;
+        let estabaOffline = typeof navigator !== "undefined" && navigator.onLine === false;
+
+        window.addEventListener("offline", () => {
+            if (!estabaOffline) {
+                estabaOffline = true;
+                mostrarToast("📵 Sin conexión · Algunas funciones pueden quedar limitadas");
+            }
+        });
+
+        window.addEventListener("online", () => {
+            if (estabaOffline) {
+                estabaOffline = false;
+                mostrarToast("✅ Conexión restablecida");
+            }
+        });
+    }
 }
+
+inicializarExperienciaPwa.resetConectividadParaTests = () => {
+    listenersConectividadPwaRegistrados = false;
+};
 
 function initMenuPrincipal() {
     const toggle = document.querySelector("#main-menu-toggle");
@@ -2412,6 +2437,8 @@ function sincronizarOpcionesPlanificador(contexto = {}) {
     });
 }
 window.sincronizarOpcionesPlanificador = sincronizarOpcionesPlanificador;
+window.mostrarToast = mostrarToast;
+window.inicializarExperienciaPwa = inicializarExperienciaPwa;
 
 
 if (document.readyState !== "loading") renderizarPlanesGuardados();
