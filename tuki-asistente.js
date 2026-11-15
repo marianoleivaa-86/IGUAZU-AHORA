@@ -1201,6 +1201,43 @@ function crearTarjetasAgendaTuki(eventos) {
     `;
 }
 
+let tukiConsultasActivas = 0;
+
+function mostrarIndicadorEscribiendoTuki() {
+    const conversacion = document.querySelector("#tuki-conversation");
+    if (!conversacion) return null;
+
+    let indicador = document.querySelector("#tuki-typing-indicator");
+    if (indicador) return indicador;
+
+    indicador = document.createElement("article");
+    indicador.id = "tuki-typing-indicator";
+    indicador.className = "tuki-message tuki-message-assistant tuki-message-typing";
+    indicador.setAttribute("role", "status");
+    indicador.innerHTML = `
+        <div class="tuki-message-avatar" aria-hidden="true">🦜</div>
+        <div class="tuki-message-body tuki-typing-body">
+            <div class="tuki-typing-dots" aria-hidden="true">
+                <span class="tuki-typing-dot"></span>
+                <span class="tuki-typing-dot"></span>
+                <span class="tuki-typing-dot"></span>
+            </div>
+            <span class="sr-only">${tukiText("tukiTyping", "Tuki está escribiendo...")}</span>
+        </div>
+    `;
+    conversacion.appendChild(indicador);
+    conversacion.scrollTop = conversacion.scrollHeight;
+    return indicador;
+}
+
+function ocultarIndicadorEscribiendoTuki(forzar = false) {
+    if (!forzar && tukiConsultasActivas > 0) {
+        return;
+    }
+    const indicadores = document.querySelectorAll("#tuki-typing-indicator, .tuki-message-typing");
+    indicadores.forEach(el => el.remove());
+}
+
 function agregarMensajeUsuarioTuki(texto) {
     const conversacion = document.querySelector("#tuki-conversation");
     if (!conversacion) return;
@@ -1216,6 +1253,11 @@ function agregarRespuestaTuki(respuesta) {
     const conversacion = document.querySelector("#tuki-conversation");
     if (!conversacion) return;
 
+    const indicador = document.querySelector("#tuki-typing-indicator");
+    if (tukiConsultasActivas === 0 && indicador) {
+        indicador.remove();
+    }
+
     const mensaje = document.createElement("article");
     mensaje.className = "tuki-message tuki-message-assistant";
     mensaje.innerHTML = `
@@ -1226,7 +1268,12 @@ function agregarRespuestaTuki(respuesta) {
             ${crearTarjetasAgendaTuki(respuesta.eventos || [])}
         </div>
     `;
-    conversacion.appendChild(mensaje);
+
+    if (indicador && indicador.parentElement === conversacion) {
+        conversacion.insertBefore(mensaje, indicador);
+    } else {
+        conversacion.appendChild(mensaje);
+    }
     conversacion.scrollTop = conversacion.scrollHeight;
 }
 
@@ -1380,6 +1427,15 @@ function abrirTuki() {
     const fab = document.querySelector("#tuki-fab");
     const input = document.querySelector("#tuki-input");
     if (!fab || !panel || !backdrop) return;
+
+    const menuPanel = document.querySelector("#main-menu-panel");
+    if (menuPanel && !menuPanel.classList.contains("hidden")) {
+        document.querySelector("#main-menu-close")?.click();
+    }
+    if (typeof window.cerrarFichaClima === "function") {
+        window.cerrarFichaClima();
+    }
+
     const anterior = document.querySelector("#tuki-fab-bubble");
     if (anterior) anterior.remove();
     if (TukiUIState.burbujaTimer) clearTimeout(TukiUIState.burbujaTimer);
@@ -1409,12 +1465,19 @@ function cerrarTuki() {
     backdrop.setAttribute("aria-hidden", "true");
     fab.setAttribute("aria-expanded", "false");
     document.body.classList.remove("tuki-open");
-    if (TukiUIState.ultimoFoco && typeof TukiUIState.ultimoFoco.focus === "function") {
+    if (fab && typeof fab.focus === "function") {
+        fab.focus();
+    } else if (TukiUIState.ultimoFoco && typeof TukiUIState.ultimoFoco.focus === "function") {
         TukiUIState.ultimoFoco.focus();
     }
 }
 
-async function responderConsultaTuki(consulta) {
+async function responderConsultaTuki(consulta, opciones = {}) {
+    const yaContabilizada = Boolean(opciones && opciones.yaContabilizada);
+    if (!yaContabilizada) {
+        tukiConsultasActivas++;
+    }
+    mostrarIndicadorEscribiendoTuki();
     let respuesta;
     try {
         await window.cargarPlanificador();
@@ -1422,10 +1485,10 @@ async function responderConsultaTuki(consulta) {
         if (intencion.esAgenda) await cargarAgendaParaTuki();
         respuesta = resolverConsultaTuki(consulta);
     } catch (error) {
-    console.error("Tuki no pudo resolver la consulta.", error);
-    console.error("ERROR REAL DE TUKI:", error?.message, error?.stack);
+        console.error("Tuki no pudo resolver la consulta.", error);
+        console.error("ERROR REAL DE TUKI:", error?.message, error?.stack);
 
-    respuesta = {
+        respuesta = {
             texto: tukiText("tukiError", "No pude completar la recomendación en este momento. Probá nuevamente o elegí otro horario."),
             lugares: [],
             contexto: null,
@@ -1433,6 +1496,9 @@ async function responderConsultaTuki(consulta) {
             fuenteUbicacion: null,
             exacta: false
         };
+    } finally {
+        tukiConsultasActivas = Math.max(0, tukiConsultasActivas - 1);
+        ocultarIndicadorEscribiendoTuki();
     }
     agregarRespuestaTuki(respuesta);
     return respuesta;
@@ -1442,8 +1508,12 @@ function enviarConsultaTuki(consulta) {
     const texto = String(consulta || "").trim();
     if (!texto || TukiUIState.esperandoUbicacion) return null;
 
+    let operacionIniciada = false;
     try {
         agregarMensajeUsuarioTuki(texto);
+        tukiConsultasActivas++;
+        operacionIniciada = true;
+        mostrarIndicadorEscribiendoTuki();
         const intencion = interpretarConsultaTuki(texto);
 
         if (intencion.cerca && !AppState.userCoords && !TukiUIState.esperandoUbicacion) {
@@ -1452,16 +1522,34 @@ function enviarConsultaTuki(consulta) {
                 texto: tukiText("searchingLocation", "Estoy buscando tu ubicación. Si el GPS no está disponible, usaré la Plaza San Martín como referencia segura."),
                 lugares: []
             });
-            obtenerUbicacionUsuario(() => {
+            let gpsFinalizado = false;
+            const alFinalizarGps = () => {
+                if (gpsFinalizado) return;
+                gpsFinalizado = true;
                 TukiUIState.esperandoUbicacion = false;
-                void responderConsultaTuki(texto);
-            });
+                void responderConsultaTuki(texto, { yaContabilizada: true });
+            };
+            if (typeof obtenerUbicacionUsuario === "function") {
+                try {
+                    obtenerUbicacionUsuario(alFinalizarGps, alFinalizarGps);
+                } catch (gpsError) {
+                    console.warn("Error al invocar obtenerUbicacionUsuario, continuando con referencia segura:", gpsError);
+                    alFinalizarGps();
+                }
+            } else {
+                alFinalizarGps();
+            }
             return null;
         }
 
-        void responderConsultaTuki(texto);
+        void responderConsultaTuki(texto, { yaContabilizada: true });
         return null;
     } catch (error) {
+        if (operacionIniciada) {
+            tukiConsultasActivas = Math.max(0, tukiConsultasActivas - 1);
+            TukiUIState.esperandoUbicacion = false;
+        }
+        ocultarIndicadorEscribiendoTuki();
         console.error("Tuki no pudo procesar la consulta.", error);
         const respuestaFallback = {
             texto: tukiText("tukiStillAvailable", "Tuki sigue disponible, pero no pudo procesar esa consulta. Probá preguntarme por actividades, comida, clima o lugares cercanos."),
@@ -1532,7 +1620,51 @@ function initTukiAsistente() {
     });
 
     document.addEventListener("keydown", evento => {
-        if (evento.key === "Escape" && TukiUIState.abierto) cerrarTuki();
+        if (!TukiUIState.abierto) return;
+
+        if (evento.key === "Escape") {
+            evento.preventDefault();
+            cerrarTuki();
+            return;
+        }
+
+        if (evento.key === "Tab") {
+            const panel = document.querySelector("#tuki-panel");
+            if (!panel) return;
+
+            const focusable = Array.from(panel.querySelectorAll('button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'))
+                .filter(el => !el.disabled && el.getAttribute("aria-hidden") !== "true" && (el.offsetParent !== null || el.getClientRects().length > 0));
+
+            if (!focusable.length) {
+                evento.preventDefault();
+                return;
+            }
+
+            const first = focusable[0];
+            const last = focusable[focusable.length - 1];
+
+            if (!panel.contains(document.activeElement)) {
+                evento.preventDefault();
+                if (evento.shiftKey) {
+                    last.focus();
+                } else {
+                    first.focus();
+                }
+                return;
+            }
+
+            if (evento.shiftKey) {
+                if (document.activeElement === first) {
+                    evento.preventDefault();
+                    last.focus();
+                }
+            } else {
+                if (document.activeElement === last) {
+                    evento.preventDefault();
+                    first.focus();
+                }
+            }
+        }
     });
 
     if (soundToggle) {
@@ -1562,6 +1694,10 @@ window.TukiAsistente = {
     enviar: enviarConsultaTuki,
     interpretar: interpretarConsultaTuki,
     resolver: resolverConsultaTuki,
+    mostrarIndicadorEscribiendo: mostrarIndicadorEscribiendoTuki,
+    ocultarIndicadorEscribiendo: ocultarIndicadorEscribiendoTuki,
+    obtenerConsultasActivas: () => tukiConsultasActivas,
+    estaEsperandoUbicacion: () => TukiUIState.esperandoUbicacion,
     reiniciarSesion() { tukiMemoriaSesion = TUKI_MEMORIA_SESION_INICIAL(); },
     agenda: {
         interpretar: interpretarConsultaAgendaTuki,

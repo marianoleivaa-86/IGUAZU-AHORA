@@ -31,6 +31,9 @@
 </head>
 <body>
 
+
+<!-- Enlace accesible de salto al contenido principal (RFN04 / WCAG 2.4.1) -->
+<a href="#main-content" class="skip-link">Saltar al contenido principal</a>
 <div class="app">
 
     <!-- ============================================================
@@ -65,22 +68,7 @@
                 </button>
             </div>
         </div>
-
-        <div id="main-menu-panel" class="main-menu-panel hidden" role="dialog" aria-modal="false" aria-labelledby="main-menu-title" aria-hidden="true">
-            <div class="main-menu-card">
-                <div class="main-menu-header">
-                    <h2 id="main-menu-title">Menú principal</h2>
-                    <button id="main-menu-close" class="main-menu-close" type="button" aria-label="Cerrar menú principal">×</button>
-                </div>
-                <div class="main-menu-actions">
-                    <button id="main-menu-install" class="main-menu-action" type="button">📲 Instalar app</button>
-                    <button id="main-menu-preferences" class="main-menu-action" type="button">⚙️ Preferencias</button>
-                    <button id="bnav-favorites" class="main-menu-action" type="button" aria-label="Ver lugares favoritos" onclick="abrirFavoritosDesdeNavegacion(); document.querySelector('#main-menu-close')?.click()">⭐ Favoritos</button>
-                </div>
-            </div>
-        </div>
-
-        <!-- Branding Central Hero con Tuki y Tipografía de Impacto -->
+<!-- Branding Central Hero con Tuki y Tipografía de Impacto -->
         <div class="hero-brand-container">
             <div class="tuki-hero-perched">
                 <img src="tuki-branch-transparent-160.webp" alt="Tuki el Tucán Asistente" class="tuki-branch-img" width="160" height="160">
@@ -110,6 +98,23 @@
         </div>
     </header>
 
+
+        <div id="main-menu-panel" class="main-menu-panel hidden" role="dialog" aria-modal="true" aria-labelledby="main-menu-title" aria-hidden="true">
+            <div class="main-menu-card">
+                <div class="main-menu-header">
+                    <h2 id="main-menu-title">Menú principal</h2>
+                    <button id="main-menu-close" class="main-menu-close" type="button" aria-label="Cerrar menú principal">×</button>
+                </div>
+                <div class="main-menu-actions">
+                    <button id="main-menu-install" class="main-menu-action" type="button">📲 Instalar app</button>
+                    <button id="main-menu-preferences" class="main-menu-action" type="button">⚙️ Preferencias</button>
+                    <button id="bnav-favorites" class="main-menu-action" type="button" aria-label="Ver lugares favoritos" onclick="abrirFavoritosDesdeNavegacion(); document.querySelector('#main-menu-close')?.click()">⭐ Favoritos</button>
+                </div>
+            </div>
+        </div>
+
+
+
     <div id="weather-sheet" class="weather-sheet hidden" role="dialog" aria-modal="true" aria-labelledby="weather-sheet-title" aria-hidden="true">
         <div class="weather-sheet-panel" role="document">
             <div class="weather-sheet-header">
@@ -123,7 +128,7 @@
     <!-- ============================================================
          CONTENIDO PRINCIPAL
          ============================================================ -->
-    <main class="main-content">
+    <main id="main-content" class="main-content" tabindex="-1">
 
         <!-- ============================================================
              SECCIÓN PRINCIPAL: OPCIONES CERCA TUYO (FEED ACTIVO HOME)
@@ -550,16 +555,32 @@
                 <div class="profile-avatar-wrap">
                     <img src="tuki-avatar.webp" alt="Usuario Iguazú Assist" class="profile-avatar-img" loading="lazy">
                 </div>
-                <h2>Mi Perfil &amp; Preferencias</h2>
-                <p class="profile-subtitle">Personalizá tu asistente y disfrutá de Puerto Iguazú al máximo.</p>
+                <h2 id="profile-title">Mi Perfil &amp; Preferencias</h2>
+                <p id="profile-subtitle" class="profile-subtitle">Personalizá tu asistente y disfrutá de Puerto Iguazú al máximo.</p>
 
                 <div class="profile-settings-list">
                     <div class="setting-row">
+                        <div style="flex: 1; margin-right: 12px;">
+                            <label for="profile-user-name-input"><strong>👤 Tu Nombre</strong></label>
+                            <input type="text" id="profile-user-name-input" class="profile-name-input" maxlength="40" placeholder="¿Cómo te llamás?" aria-label="Tu nombre de usuario">
+                        </div>
+                        <button id="profile-save-name-btn" class="setting-action-btn" type="button">Guardar</button>
+                    </div>
+
+                    <div class="setting-row">
+                        <div>
+                            <strong>🎯 Preferencias del Planificador</strong>
+                            <p id="profile-planner-summary">Naturaleza · Solo · Medio día · Medio</p>
+                        </div>
+                        <button class="setting-action-btn" type="button" onclick="mostrarSeccion('planner'); setActiveNav('bnav-plans');">Ajustar</button>
+                    </div>
+
+                    <div class="setting-row">
                         <div>
                             <strong>📍 Ubicación de Referencia</strong>
-                            <p>Plaza San Martín (Centro de Puerto Iguazú)</p>
+                            <p id="profile-location-text">Plaza San Martín (Centro de Puerto Iguazú)</p>
                         </div>
-                        <button class="setting-action-btn" onclick="obtenerUbicacionUsuario()">Actualizar GPS</button>
+                        <button id="profile-gps-btn" class="setting-action-btn" type="button">Actualizar GPS</button>
                     </div>
 
                     <div class="setting-row">
@@ -567,9 +588,21 @@
                             <strong>🔊 Efectos de Sonido</strong>
                             <p>Sonidos ambientales y de navegación</p>
                         </div>
-                        <button id="profile-audio-toggle" class="setting-action-btn" onclick="document.querySelector('#audio-toggle').click(); this.innerText = AppState.audioActivo ? 'Activado 🔊' : 'Silenciado 🔇';">
+                        <button id="profile-audio-toggle" class="setting-action-btn" type="button" aria-pressed="false">
                             Silenciado 🔇
                         </button>
+                    </div>
+
+                    <div class="setting-row">
+                        <div>
+                            <strong>🌐 Idioma de la Aplicación</strong>
+                            <p id="profile-language-text">Español (ES)</p>
+                        </div>
+                        <select id="profile-language-select" class="setting-action-btn" aria-label="Seleccionar idioma">
+                            <option value="es">ES - Español</option>
+                            <option value="en">EN - English</option>
+                            <option value="pt">PT - Português</option>
+                        </select>
                     </div>
 
                     <div class="setting-row">
@@ -578,6 +611,21 @@
                             <p id="profile-favorite-count">Todavía no guardaste lugares.</p>
                         </div>
                         <button class="setting-action-btn" type="button" onclick="mostrarSeccion('home'); aplicarFiltroCercaMio('favoritos'); setActiveNav('bnav-home');">Ver favoritos</button>
+                    </div>
+
+                    <div class="setting-row" style="flex-direction: column; align-items: stretch; gap: 8px;">
+                        <div style="display: flex; justify-content: space-between; align-items: center;">
+                            <div>
+                                <strong>💾 Almacenamiento Local</strong>
+                                <p id="profile-storage-summary">Consultando uso de datos…</p>
+                            </div>
+                            <button id="profile-refresh-storage-btn" class="setting-action-btn" type="button" title="Actualizar recuento">Consultar</button>
+                        </div>
+                        <div class="profile-storage-actions">
+                            <button id="profile-clear-cache-btn" class="setting-action-btn" type="button" style="font-size: 11px;">Limpiar caché temporal</button>
+                            <button id="profile-clear-favorites-btn" class="setting-action-btn" type="button" style="font-size: 11px;">Borrar favoritos</button>
+                            <button id="profile-clear-plans-btn" class="setting-action-btn" type="button" style="font-size: 11px;">Borrar planes</button>
+                        </div>
                     </div>
 
                     <div class="setting-row">

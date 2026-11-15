@@ -31,8 +31,10 @@ const AppState = {
     currentPlanId: null,
     savedPlans: null,
     nearbyItems: [],
-    nearbyVisibleCount: 12
+    nearbyVisibleCount: 12,
+    userName: ""
 };
+window.AppState = AppState;
 
 const APP_CONSTANTS = Object.freeze({
     FALLBACK_IMAGE: "hero-bg.webp",
@@ -66,6 +68,8 @@ const APP_CONSTANTS = Object.freeze({
     FAVORITES_STORAGE_KEY: "iguazu-assist-favorites",
     AUDIO_ENABLED_STORAGE_KEY: "iguazu-assist-audio-enabled",
     AUDIO_VOLUME_STORAGE_KEY: "iguazu-assist-audio-volume",
+    USER_NAME_STORAGE_KEY: "iguazu-assist-user-name",
+    PLANNER_PREFS_STORAGE_KEY: "iguazu-assist-planner-prefs",
     CATEGORY_IMAGES: Object.freeze({
         naturaleza: "img_cataratas.webp",
         comida: "img_aqva.webp",
@@ -429,8 +433,17 @@ function initMenuPrincipal() {
     if (!toggle || !panel || !close) return;
 
     const setOpen = (open, { restoreFocus = false } = {}) => {
+        if (open) {
+            if (window.TukiAsistente && window.TukiUIState?.abierto) {
+                window.TukiAsistente.cerrar();
+            }
+            if (typeof window.cerrarFichaClima === "function") {
+                window.cerrarFichaClima();
+            }
+        }
         panel.classList.toggle("hidden", !open);
         panel.setAttribute("aria-hidden", String(!open));
+        panel.setAttribute("aria-modal", String(open));
         toggle.setAttribute("aria-expanded", String(open));
         toggle.setAttribute("aria-label", open ? "Cerrar menú principal" : "Abrir menú principal");
         if (open) close.focus();
@@ -442,10 +455,47 @@ function initMenuPrincipal() {
     panel.addEventListener("click", event => {
         if (event.target === panel) setOpen(false, { restoreFocus: true });
     });
+
     document.addEventListener("keydown", event => {
-        if (event.key === "Escape" && !panel.classList.contains("hidden")) {
+        if (panel.classList.contains("hidden")) return;
+
+        if (event.key === "Escape") {
             event.preventDefault();
             setOpen(false, { restoreFocus: true });
+            return;
+        }
+
+        if (event.key === "Tab") {
+            const focusable = Array.from(panel.querySelectorAll('button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'))
+                .filter(el => !el.disabled && el.getAttribute("aria-hidden") !== "true" && (el.offsetParent !== null || el.getClientRects().length > 0));
+            if (!focusable.length) {
+                event.preventDefault();
+                return;
+            }
+            const first = focusable[0];
+            const last = focusable[focusable.length - 1];
+
+            if (!panel.contains(document.activeElement)) {
+                event.preventDefault();
+                if (event.shiftKey) {
+                    last.focus();
+                } else {
+                    first.focus();
+                }
+                return;
+            }
+
+            if (event.shiftKey) {
+                if (document.activeElement === first) {
+                    event.preventDefault();
+                    last.focus();
+                }
+            } else {
+                if (document.activeElement === last) {
+                    event.preventDefault();
+                    first.focus();
+                }
+            }
         }
     });
 
@@ -500,6 +550,8 @@ function inicializarAplicacion() {
     initMenuPrincipal();
     initCategorias();
     initPlanificadorOpciones();
+    cargarPreferenciasPlanificador();
+    initPerfil();
     initPanelFiltrosCercaMio();
     initCercaMio();
     initSorprendeme();
@@ -650,6 +702,7 @@ function mostrarSeccion(seccionId, { updateHash = true } = {}) {
 
     if (targetId === "planner") cargarPlanificador();
     if (targetId === "agenda") cargarAgendaInterfaz();
+    if (targetId === "profile" && typeof actualizarPerfilCompleto === "function") actualizarPerfilCompleto();
 
     if (updateHash) actualizarHash(requestedId === "nearby" ? "nearby" : targetId);
     actualizarNavegacionActiva(targetId);
@@ -915,6 +968,9 @@ function actualizarEstadoGps(texto, estado) {
     if (retryButton) {
         const retryLabel = retryButton.querySelector("span:last-child");
         if (retryLabel) retryLabel.textContent = ["fallback", "stored"].includes(estado) ? uiText("retryGps", "Reintentar GPS") : uiText("refreshGps", "Actualizar GPS");
+    }
+    if (typeof actualizarPerfilUbicacion === "function") {
+        actualizarPerfilUbicacion();
     }
 }
 
@@ -1711,6 +1767,50 @@ function initFichaClima() {
     sheet.addEventListener("click", event => {
         if (event.target === sheet) cerrarFichaClima();
     });
+
+    document.addEventListener("keydown", event => {
+        if (sheet.classList.contains("hidden")) return;
+
+        if (event.key === "Escape") {
+            event.preventDefault();
+            cerrarFichaClima();
+            badge.focus();
+            return;
+        }
+
+        if (event.key === "Tab") {
+            const focusable = Array.from(sheet.querySelectorAll('button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'))
+                .filter(el => !el.disabled && el.getAttribute("aria-hidden") !== "true" && (el.offsetParent !== null || el.getClientRects().length > 0));
+            if (!focusable.length) {
+                event.preventDefault();
+                return;
+            }
+            const first = focusable[0];
+            const last = focusable[focusable.length - 1];
+
+            if (!sheet.contains(document.activeElement)) {
+                event.preventDefault();
+                if (event.shiftKey) {
+                    last.focus();
+                } else {
+                    first.focus();
+                }
+                return;
+            }
+
+            if (event.shiftKey) {
+                if (document.activeElement === first) {
+                    event.preventDefault();
+                    last.focus();
+                }
+            } else {
+                if (document.activeElement === last) {
+                    event.preventDefault();
+                    first.focus();
+                }
+            }
+        }
+    });
 }
 
 function abrirSorprendeme() {
@@ -1838,6 +1938,9 @@ function initPlanificadorOpciones() {
                         item.setAttribute("aria-pressed", String(isSelected));
                     });
                     AppState[stateKey] = option.dataset[dataKey] || AppState[stateKey];
+                }
+                if (typeof guardarPreferenciasPlanificador === "function") {
+                    guardarPreferenciasPlanificador();
                 }
                 SoundFX.play("drop");
             };
@@ -2078,7 +2181,10 @@ function actualizarControlesAudio() {
             ? `${uiText("soundActive", "Sonido activo")} (clic para silenciar)`
             : `${uiText("soundOn", "Activar sonido")} (clic para activar)`;
     }
-    if (profileBtn) profileBtn.textContent = activo ? `${uiText("soundActive", "Activado")} 🔊` : `${uiText("soundOn", "Silenciado")} 🔇`;
+    if (profileBtn) {
+        profileBtn.textContent = activo ? `${uiText("soundActive", "Activado")} 🔊` : `${uiText("soundOn", "Silenciado")} 🔇`;
+        profileBtn.setAttribute("aria-pressed", String(activo));
+    }
     if (tukiBtn) {
         tukiBtn.textContent = activo ? uiText("soundActive", "Sonido activo") : uiText("soundOn", "Activar sonido");
         tukiBtn.classList.toggle("active", activo);
@@ -2132,7 +2238,7 @@ function initControlSonido() {
 
     cargarPreferenciasAudio();
     actualizarControlesAudio();
-    audioBtn.addEventListener("click", () => {
+    const alternarAudio = () => {
         AppState.audioActivo = !AppState.audioActivo;
         guardarPreferenciasAudio();
         actualizarControlesAudio();
@@ -2145,7 +2251,12 @@ function initControlSonido() {
             SoundFX.suspend();
             mostrarToast(`🔇 ${uiText("soundOn", "Sonido silenciado")}`);
         }
-    });
+    };
+    audioBtn.addEventListener("click", alternarAudio);
+    const profileAudioBtn = document.querySelector("#profile-audio-toggle");
+    if (profileAudioBtn) {
+        profileAudioBtn.addEventListener("click", alternarAudio);
+    }
 
     const reintentarTrasInteraccion = () => {
         if (!AppState.audioActivo || document.hidden) return;
@@ -2171,6 +2282,273 @@ function initControlSonido() {
 
     iniciarAudioHabilitado();
 }
+
+// ========================================================
+// PERFIL, PREFERENCIAS Y GESTIÓN DE ALMACENAMIENTO (RF08)
+// ========================================================
+
+function capitalizarTexto(str) {
+    if (!str || typeof str !== "string") return "";
+    return str.charAt(0).toUpperCase() + str.slice(1);
+}
+
+function cargarNombreUsuario() {
+    try {
+        const guardado = localStorage.getItem(APP_CONSTANTS.USER_NAME_STORAGE_KEY);
+        if (typeof guardado === "string" && guardado.trim()) {
+            AppState.userName = guardado.trim();
+        } else {
+            AppState.userName = "";
+        }
+    } catch (error) {
+        console.info("No se pudo leer el nombre de usuario.", error);
+        AppState.userName = "";
+    }
+    const input = document.querySelector("#profile-user-name-input");
+    if (input) input.value = AppState.userName;
+
+    const subtitle = document.querySelector("#profile-subtitle");
+    if (subtitle) {
+        if (AppState.userName) {
+            subtitle.textContent = `¡Hola, ${AppState.userName}! Personalizá tu asistente y disfrutá de Puerto Iguazú al máximo.`;
+        } else {
+            subtitle.textContent = "Personalizá tu asistente y disfrutá de Puerto Iguazú al máximo.";
+        }
+    }
+    return AppState.userName;
+}
+
+function guardarNombreUsuario(nuevoNombre) {
+    const nombreLimpio = String(nuevoNombre ?? "").trim().slice(0, 40);
+    try {
+        if (nombreLimpio) {
+            localStorage.setItem(APP_CONSTANTS.USER_NAME_STORAGE_KEY, nombreLimpio);
+            AppState.userName = nombreLimpio;
+            mostrarToast("✅ Nombre guardado en tu perfil");
+        } else {
+            localStorage.removeItem(APP_CONSTANTS.USER_NAME_STORAGE_KEY);
+            AppState.userName = "";
+            mostrarToast("Nombre de usuario restablecido");
+        }
+    } catch (error) {
+        console.info("No se pudo guardar el nombre de usuario.", error);
+        mostrarToast("⚠️ No se pudo guardar el nombre en este dispositivo");
+    }
+    cargarNombreUsuario();
+    return AppState.userName;
+}
+
+function guardarPreferenciasPlanificador() {
+    const intereses = typeof window.obtenerInteresesPlan === "function"
+        ? window.obtenerInteresesPlan()
+        : [AppState.interes || "naturaleza"];
+    const prefs = {
+        interes: AppState.interes || "naturaleza",
+        intereses,
+        tiempo: AppState.tiempo || "medio día",
+        compania: AppState.compania || "solo",
+        presupuesto: AppState.presupuesto || "medio"
+    };
+    try {
+        localStorage.setItem(APP_CONSTANTS.PLANNER_PREFS_STORAGE_KEY, JSON.stringify(prefs));
+    } catch (error) {
+        console.info("No se pudieron guardar las preferencias del planificador.", error);
+    }
+    actualizarResumenPlanificadorPerfil();
+    return prefs;
+}
+
+function cargarPreferenciasPlanificador() {
+    try {
+        const raw = localStorage.getItem(APP_CONSTANTS.PLANNER_PREFS_STORAGE_KEY);
+        if (!raw) {
+            actualizarResumenPlanificadorPerfil();
+            return false;
+        }
+        const prefs = JSON.parse(raw);
+        if (!prefs || typeof prefs !== "object") return false;
+
+        if (typeof prefs.interes === "string" && prefs.interes) AppState.interes = prefs.interes;
+        if (typeof prefs.tiempo === "string" && prefs.tiempo) AppState.tiempo = prefs.tiempo;
+        if (typeof prefs.compania === "string" && prefs.compania) AppState.compania = prefs.compania;
+        if (typeof prefs.presupuesto === "string" && prefs.presupuesto) AppState.presupuesto = prefs.presupuesto;
+
+        if (typeof sincronizarOpcionesPlanificador === "function") {
+            sincronizarOpcionesPlanificador(prefs);
+        }
+        actualizarResumenPlanificadorPerfil();
+        return true;
+    } catch (error) {
+        console.info("No se pudieron cargar las preferencias del planificador.", error);
+        return false;
+    }
+}
+
+function actualizarResumenPlanificadorPerfil() {
+    const el = document.querySelector("#profile-planner-summary");
+    if (!el) return;
+    const interesTxt = capitalizarTexto(AppState.interes || "naturaleza");
+    const companiaTxt = capitalizarTexto(AppState.compania || "solo");
+    const tiempoTxt = capitalizarTexto(AppState.tiempo || "medio día");
+    const presTxt = capitalizarTexto(AppState.presupuesto || "medio");
+    el.textContent = `${interesTxt} · ${companiaTxt} · ${tiempoTxt} · ${presTxt}`;
+}
+
+function actualizarPerfilUbicacion() {
+    const el = document.querySelector("#profile-location-text");
+    if (!el) return;
+    if (AppState.gpsActive) {
+        el.textContent = "📡 GPS en tiempo real activo";
+    } else if (leerCoordenadasGuardadas()) {
+        el.textContent = "Última ubicación guardada (offline)";
+    } else {
+        el.textContent = "Plaza San Martín (Centro de Puerto Iguazú)";
+    }
+}
+
+function actualizarResumenAlmacenamiento() {
+    const el = document.querySelector("#profile-storage-summary");
+    if (!el) return;
+    const favCount = AppState.favoriteIds ? AppState.favoriteIds.size : 0;
+    const planCount = Array.isArray(AppState.savedPlans) ? AppState.savedPlans.length : 0;
+    const tieneClima = Boolean(localStorage.getItem("iguazu-assist-weather"));
+    const partes = [
+        `${favCount} ${favCount === 1 ? "favorito" : "favoritos"}`,
+        `${planCount} ${planCount === 1 ? "plan" : "planes"}`,
+        tieneClima ? "caché clima activa" : "sin caché clima"
+    ];
+    el.textContent = partes.join(" · ");
+}
+
+function limpiarCacheTemporal() {
+    if (!window.confirm("¿Limpiar la caché temporal (clima y última posición GPS)? Los favoritos y planes se conservarán intactos.")) return false;
+    try {
+        localStorage.removeItem("iguazu-assist-weather");
+        localStorage.removeItem(APP_CONSTANTS.GPS_STORAGE_KEY);
+        mostrarToast("✅ Caché temporal limpiada");
+        actualizarResumenAlmacenamiento();
+        actualizarPerfilUbicacion();
+        return true;
+    } catch (error) {
+        console.info("Error al limpiar caché temporal.", error);
+        mostrarToast("⚠️ No se pudo limpiar la caché temporal");
+        return false;
+    }
+}
+
+function limpiarFavoritosGuardados() {
+    if (!window.confirm("¿Confirmás que querés eliminar todos los lugares favoritos guardados?")) return false;
+    try {
+        AppState.favoriteIds.clear();
+        guardarFavoritos();
+        actualizarContadorFavoritos();
+        renderizarCercaMio(AppState.filtroCercaMio || "todos");
+        actualizarResumenAlmacenamiento();
+        mostrarToast("🗑️ Favoritos eliminados");
+        return true;
+    } catch (error) {
+        console.info("Error al eliminar favoritos.", error);
+        mostrarToast("⚠️ No se pudieron eliminar los favoritos");
+        return false;
+    }
+}
+
+function limpiarPlanesGuardados() {
+    if (!window.confirm("¿Confirmás que querés eliminar todos los itinerarios guardados?")) return false;
+    try {
+        guardarColeccionPlanes([]);
+        AppState.currentPlanId = null;
+        renderizarPlanesGuardados();
+        actualizarResumenAlmacenamiento();
+        mostrarToast("🗑️ Planes eliminados");
+        return true;
+    } catch (error) {
+        console.info("Error al eliminar planes.", error);
+        mostrarToast("⚠️ No se pudieron eliminar los planes");
+        return false;
+    }
+}
+
+function actualizarPerfilCompleto() {
+    cargarNombreUsuario();
+    actualizarPerfilUbicacion();
+    actualizarControlesAudio();
+    actualizarContadorFavoritos();
+    actualizarResumenPlanificadorPerfil();
+    actualizarResumenAlmacenamiento();
+
+    const profLang = document.querySelector("#profile-language-select");
+    const lang = window.I18n?.language || "es";
+    if (profLang) profLang.value = lang;
+    const langText = document.querySelector("#profile-language-text");
+    if (langText) {
+        const nombres = { es: "Español (ES)", en: "English (EN)", pt: "Português (PT)" };
+        langText.textContent = nombres[lang] || lang.toUpperCase();
+    }
+}
+
+function initPerfil() {
+    const saveNameBtn = document.querySelector("#profile-save-name-btn");
+    const nameInput = document.querySelector("#profile-user-name-input");
+    if (saveNameBtn && nameInput) {
+        saveNameBtn.addEventListener("click", () => guardarNombreUsuario(nameInput.value));
+        nameInput.addEventListener("keydown", event => {
+            if (event.key === "Enter") {
+                event.preventDefault();
+                guardarNombreUsuario(nameInput.value);
+            }
+        });
+    }
+
+    const gpsBtn = document.querySelector("#profile-gps-btn");
+    if (gpsBtn) {
+        gpsBtn.addEventListener("click", () => {
+            obtenerUbicacionUsuario(refrescarFeedCercano, refrescarFeedCercano);
+            actualizarPerfilUbicacion();
+        });
+    }
+
+    const profLang = document.querySelector("#profile-language-select");
+    if (profLang) {
+        profLang.addEventListener("change", event => {
+            if (window.I18n?.setLanguage) window.I18n.setLanguage(event.target.value);
+        });
+    }
+    window.addEventListener("iguazu-language-changed", event => {
+        const lang = event.detail?.language || window.I18n?.language || "es";
+        if (profLang) profLang.value = lang;
+        const langText = document.querySelector("#profile-language-text");
+        if (langText) {
+            const nombres = { es: "Español (ES)", en: "English (EN)", pt: "Português (PT)" };
+            langText.textContent = nombres[lang] || lang.toUpperCase();
+        }
+    });
+
+    const refreshStorageBtn = document.querySelector("#profile-refresh-storage-btn");
+    if (refreshStorageBtn) refreshStorageBtn.addEventListener("click", actualizarResumenAlmacenamiento);
+
+    const clearCacheBtn = document.querySelector("#profile-clear-cache-btn");
+    if (clearCacheBtn) clearCacheBtn.addEventListener("click", limpiarCacheTemporal);
+
+    const clearFavsBtn = document.querySelector("#profile-clear-favorites-btn");
+    if (clearFavsBtn) clearFavsBtn.addEventListener("click", limpiarFavoritosGuardados);
+
+    const clearPlansBtn = document.querySelector("#profile-clear-plans-btn");
+    if (clearPlansBtn) clearPlansBtn.addEventListener("click", limpiarPlanesGuardados);
+
+    actualizarPerfilCompleto();
+}
+
+window.guardarPreferenciasPlanificador = guardarPreferenciasPlanificador;
+window.cargarPreferenciasPlanificador = cargarPreferenciasPlanificador;
+window.guardarNombreUsuario = guardarNombreUsuario;
+window.cargarNombreUsuario = cargarNombreUsuario;
+window.limpiarCacheTemporal = limpiarCacheTemporal;
+window.limpiarFavoritosGuardados = limpiarFavoritosGuardados;
+window.limpiarPlanesGuardados = limpiarPlanesGuardados;
+window.actualizarResumenAlmacenamiento = actualizarResumenAlmacenamiento;
+window.actualizarPerfilCompleto = actualizarPerfilCompleto;
+window.actualizarPerfilUbicacion = actualizarPerfilUbicacion;
 
 // ========================================================
 // HELPERS DE ESCAPADO

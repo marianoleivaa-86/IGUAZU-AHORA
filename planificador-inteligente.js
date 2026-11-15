@@ -181,6 +181,21 @@ function abrirFichaClima() {
     const body = document.querySelector("#weather-sheet-body");
     if (!sheet || !body) return;
 
+    const menuPanel = document.querySelector("#main-menu-panel");
+    if (menuPanel && !menuPanel.classList.contains("hidden")) {
+        menuPanel.classList.add("hidden");
+        menuPanel.setAttribute("aria-hidden", "true");
+        menuPanel.setAttribute("aria-modal", "false");
+        const toggle = document.querySelector("#main-menu-toggle");
+        if (toggle) {
+            toggle.setAttribute("aria-expanded", "false");
+            toggle.setAttribute("aria-label", "Abrir menú principal");
+        }
+    }
+    if (window.TukiAsistente && window.TukiUIState?.abierto) {
+        window.TukiAsistente.cerrar();
+    }
+
     const horasHtml = (climaActual.horas || []).slice(0, 6).map(item => {
         const hora = new Date(item.hora).toLocaleTimeString("es-AR", {
             hour: "2-digit",
@@ -194,12 +209,16 @@ function abrirFichaClima() {
     body.innerHTML = `
         <p class="weather-sheet-lead">${escapar(consejoTukiClima())}</p>
         <p class="weather-sheet-meta">${climaActual.icono} ${escapar(climaActual.descripcion)} · ${origen}</p>
-        <h4>Próximas horas</h4>
+        <h3 class="weather-sheet-subtitle">Próximas horas</h3>
         <ul class="weather-hour-list">${horasHtml}</ul>
         <p class="weather-sheet-note">No hay avisos oficiales del parque acá: es una guía local para armar el día.</p>
     `;
     sheet.classList.remove("hidden");
     sheet.setAttribute("aria-hidden", "false");
+    const closeBtn = sheet.querySelector(".weather-sheet-close");
+    if (closeBtn && typeof closeBtn.focus === "function") {
+        closeBtn.focus();
+    }
 }
 
 function cerrarFichaClima() {
@@ -207,6 +226,10 @@ function cerrarFichaClima() {
     if (!sheet) return;
     sheet.classList.add("hidden");
     sheet.setAttribute("aria-hidden", "true");
+    const badge = document.querySelector("#weather-badge");
+    if (badge && typeof badge.focus === "function") {
+        badge.focus();
+    }
 }
 
 window.abrirFichaClima = abrirFichaClima;
